@@ -1,0 +1,83 @@
+[package]
+name = "flutter_rust_optimized"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "flutter_rust_optimized"
+# staticlib: For C++ engine integration (linked into libflutter_linux_gtk.so)
+# cdylib: For Dart FFI integration
+# rlib: For Rust-to-Rust linking
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[dependencies]
+libc = "0.2"
+# cxx version: Use "1.0" for stable Rust, "=1.0.135" for nightly-2024-07-01 (rustc 1.81)
+cxx = "1.0"
+smallvec = "1.11"  # Stack-allocated vectors for text layout optimization
+
+[build-dependencies]
+# cxx-build version: Must match cxx version
+cxx-build = "1.0"
+
+[profile.release]
+opt-level = 3
+# lto = false: Emit native code (not LLVM bitcode)
+# Use this when Rust LLVM version doesn't match engine Clang LLVM version
+# The engine's C++ LTO (enable_lto=true in args.gn) still optimizes C++ internally
+# Rust code is already highly optimized via opt-level=3 + codegen-units=1
+lto = false
+codegen-units = 1
+panic = "abort"
+# strip = false: Keep symbols visible for nm -D verification and debugging
+# Set to true for production deployment to reduce binary size
+strip = false
+
+# Profile for cross-language LTO (requires matching LLVM versions)
+#
+# Verified working with:
+#   Rust nightly-2024-07-01 (LLVM 18.1.7) + LLVM 18.1.8 lld for final link
+#   Benchmark result: equivalent to native-code Rust (within ±1% noise)
+#
+# To enable cross-language LTO:
+#   1. Set lto = "thin" in [profile.release] above
+#   2. Pin cxx = "=1.0.135" and cxx-build = "=1.0.135" (for nightly-2024-07-01)
+#   3. Create .cargo/config.toml with linker-plugin-lto flags
+#   4. Build with: rustup override set nightly-2024-07-01 && cargo build --release
+#   5. Re-link engine with LLVM 18.1.8 lld (see BUILD_CROSS_LANGUAGE_LTO.md)
+#
+[profile.release-lto]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[features]
+default = ["simd"]
+simd = []  # Enable SIMD optimizations (compiler auto-vectorization)
+
+# Build commands for each platform:
+#
+# x86_64 Linux:
+#   RUSTFLAGS="-C target-cpu=native" cargo build --release
+#
+# OHOS ARM64 (Mate 60):
+#   RUSTFLAGS="-C target-feature=+neon" \
+#     cargo build --release --target aarch64-unknown-linux-ohos
+#
+# OHOS ARM64 with custom target JSON (for cross-language LTO):
+#   RUSTFLAGS="-C target-feature=+neon" \
+#     cargo +nightly build --release -Z build-std \
+#     --target aarch64-unknown-linux-ohos.json
+
+[profile.bench]
+inherits = "release"
+debug = false
+lto = "fat"
+
+[profile.dev]
+opt-level = 0
+debug = true

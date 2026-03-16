@@ -16,6 +16,7 @@
 #include "flutter/shell/common/pipeline.h"
 #include "flutter/shell/common/rasterizer.h"
 #include "flutter/shell/common/vsync_waiter.h"
+// #include "flutter/shell/common/rust_optimized/rust_optimized.h"
 
 namespace flutter {
 
@@ -147,6 +148,9 @@ class Animator final {
   bool frame_scheduled_ = false;
   std::deque<uint64_t> trace_flow_ids_;
   bool has_rendered_ = false;
+
+  // Rust-optimized idle callback
+  // RustOptimizedIdleCallback rust_idle_callback_;
 
   fml::WeakPtrFactory<Animator> weak_factory_;
 

@@ -1,0 +1,62 @@
+# Copyright 2013 The Flutter Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Rust optimizations for Flutter engine
+#
+# 5 build configurations supported:
+#   1. C++ no-LTO:  Remove this target from flow/BUILD.gn public_deps
+#   2. C++ LTO:     Remove this target + use --lto in gn gen
+#   3. Rust no-LTO: Keep this target, use --no-lto in gn gen
+#   4. Rust LTO:    Keep this target, use --lto in gn gen (C++ LTO only;
+#                   Rust emits native code with lto=false in Cargo.toml)
+#   5. Cross-Lang LTO: Keep this target + use --lto + Rust lto="thin" +
+#                   nightly-2024-07-01 + LLVM 18.1.8 lld for final link
+#                   (see BUILD_CROSS_LANGUAGE_LTO.md)
+#
+# Build Rust library before engine:
+#   x86_64 (native code):
+#     cd shell/common/rust_optimized && cargo build --release
+#   x86_64 (cross-language LTO):
+#     cd shell/common/rust_optimized
+#     rustup override set nightly-2024-07-01
+#     cargo build --release  # with .cargo/config.toml for linker-plugin-lto
+#   OHOS ARM64:
+#     cd shell/common/rust_optimized && \
+#       RUSTFLAGS="-C target-feature=+neon" \
+#       cargo build --release --target aarch64-unknown-linux-ohos
+
+# Config that propagates to all dependents (defines + link flags)
+config("rust_optimized_config") {
+  # Enable Rust optimization code paths in C++ (#ifdef FLUTTER_RUST_OPTIMIZED)
+  defines = [ "FLUTTER_RUST_OPTIMIZED" ]
+}
+
+source_set("rust_optimized") {
+  sources = [
+    "rust_optimized.cc",
+    "rust_optimized.h",
+  ]
+
+  # Link against prebuilt Rust static library
+  # For OHOS ARM64 cross-compilation, the .a path changes to target/aarch64-unknown-linux-ohos/release/
+  libs = [ "shell/common/rust_optimized/target/release/libflutter_rust_optimized.a" ]
+
+  # Rust standard library dependencies
+  if (is_linux) {
+    libs += [
+      "dl",
+      "pthread",
+    ]
+  } else if (is_mac) {
+    frameworks = [
+      "CoreFoundation.framework",
+      "Security.framework",
+    ]
+  }
+
+  include_dirs = [ "." ]
+
+  # Propagate FLUTTER_RUST_OPTIMIZED define to all dependents
+  public_configs = [ ":rust_optimized_config" ]
+}

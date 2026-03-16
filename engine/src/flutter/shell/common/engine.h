@@ -27,6 +27,7 @@
 #include "flutter/shell/common/animator.h"
 #include "flutter/shell/common/pointer_data_dispatcher.h"
 #include "flutter/shell/common/run_configuration.h"
+// #include "flutter/shell/common/rust_optimized/rust_optimized.h"
 
 namespace flutter {
 
@@ -1068,6 +1069,10 @@ class Engine final : public RuntimeDelegate, PointerDataDispatcher::Delegate {
   const Settings settings_;
   std::unique_ptr<Animator> animator_;
   std::unique_ptr<RuntimeController> runtime_controller_;
+  
+  // Rust-optimized unified notification path
+  // RustOptimizedNotifyIdle rust_notify_idle_;
+
 
   // The pointer_data_dispatcher_ depends on animator_ and runtime_controller_.
   // So it should be defined after them to ensure that pointer_data_dispatcher_

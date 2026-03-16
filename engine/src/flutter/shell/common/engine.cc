@@ -56,6 +56,10 @@ Engine::Engine(
       task_runners_(task_runners),
       weak_factory_(this) {
   pointer_data_dispatcher_ = dispatcher_maker(*this);
+  
+  // if (runtime_controller_) {
+  //   rust_notify_idle_.Initialize(runtime_controller_.get());
+  // }  
 }
 
 Engine::Engine(Delegate& delegate,
@@ -105,6 +109,8 @@ Engine::Engine(Delegate& delegate,
           settings_.enable_impeller,                 // enable impeller
           runtime_stage_type,                        // runtime stage type
       });
+  // Initialize Rust-optimized notification
+  // rust_notify_idle_.Initialize(runtime_controller_.get());
 }
 
 std::unique_ptr<Engine> Engine::Spawn(
@@ -271,6 +277,14 @@ void Engine::ReportTimings(std::vector<int64_t> timings) {
 }
 
 void Engine::NotifyIdle(fml::TimeDelta deadline) {
+  // Try Rust-optimized unified notification path first
+  // This flattens the call chain: Engine -> RuntimeController -> Dart_NotifyIdle
+  // into a single optimized Rust function call
+  // if (rust_notify_idle_.NotifyIdle(deadline)) {
+  //   // Rust optimization handled the notification
+  //   return;
+  // }
+  // Fallback to original C++ implementation if Rust optimization fails
   runtime_controller_->NotifyIdle(deadline);
 }
 

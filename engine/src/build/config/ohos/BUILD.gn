@@ -1,29 +1,65 @@
-# Copyright (c) 2013 The Chromium Authors. All rights reserved.
+# Copyright 2024 The Flutter Authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import("//build/config/ohos/config.gni")
-import("//build/config/ohos/pkg_config.gni")
-import("//build/config/features.gni")
 import("//build/config/sysroot.gni")
-import("//build/config/ui.gni")
 
 config("sdk") {
-  if (sysroot != "") {
-    cflags = [ "--sysroot=" + sysroot ]
-    ldflags = [ "--sysroot=" + sysroot ]
-
-    # Need to get some linker flags out of the sysroot.
-    ldflags += [ exec_script("sysroot_ld_path.py",
-                             [
-                               rebase_path("//build/ohos/sysroot_ld_path.sh",
-                                           root_build_dir),
-                               sysroot,
-                             ],
-                             "value") ]
-  }
+  # Empty config - SDK paths are set in compiler config
 }
 
-config("fontconfig") {
-  libs = [  ]
+config("compiler") {
+  # OHOS SDK provides sysroot (C library, system headers)
+  ohos_sdk_root = "/home/y00577373/ohos-sdk/ohos-sdk/linux/native/native"
+  ohos_sysroot = "$ohos_sdk_root/sysroot"
+
+  # LLVM 18.1.8 provides libc++ headers/libs for cross-language LTO with Rust 1.79.0
+  llvm_18_root = "/home/y00577373/llvm-18.1.8/clang_linux-x86_64-llvm-18.1.8-20250822"
+  ohos_libcxx = "$llvm_18_root/include/libcxx-ohos/include/c++/v1"
+  ohos_libcxx_lib = "$llvm_18_root/lib/aarch64-linux-ohos"
+
+  # Cross-language LTO with Rust is enabled using:
+  # - Custom Rust target JSON with llvm-target = "aarch64-unknown-linux-ohos"
+  # - nightly-2024-07-01 Rust (LLVM 18.1.7) with -Z build-std
+  # - C++ uses --target=aarch64-linux-ohos to match
+  cflags = [
+    "--target=aarch64-linux-ohos",
+    "--sysroot=$ohos_sysroot",
+    "-D__MUSL__",
+    "-fPIC",
+    "-Wno-sign-compare",  # MUSL libc CMSG_NXTHDR macro has signed/unsigned comparison
+  ]
+
+  cflags_cc = [
+    "-nostdinc++",
+    "-I$ohos_libcxx",
+  ]
+
+  ldflags = [
+    "--target=aarch64-linux-ohos",
+    "--sysroot=$ohos_sysroot",
+    "-L$ohos_libcxx_lib",
+    "-nostdlib++",
+    "-fPIC",
+    "-fuse-ld=lld",
+    "-Wl,--allow-multiple-definition",  # Allow duplicate __muloti4 from libcxx and Rust compiler_builtins
+  ]
+
+  libs = [
+    "c++",
+    "c++abi",
+  ]
+}
+
+config("runtime_library") {
+  # OHOS uses MUSL libc, similar to Alpine Linux
+  defines = [ "__MUSL__" ]
+}
+
+config("executable_config") {
+  ldflags = [ "-pie" ]
+}
+
+config("shared_library_config") {
+  ldflags = [ "-shared" ]
 }

@@ -14,6 +14,10 @@
 #include "flutter/display_list/utils/dl_accumulation_rect.h"
 #include "fml/logging.h"
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+#include "flutter/shell/common/rust_optimized/rust_optimized.h"
+#endif
+
 namespace flutter {
 
 // CopyV(dst, src,n, src,n, ...) copies any number of typed srcs into dst.
@@ -1357,6 +1361,22 @@ void DisplayListBuilder::drawPoints(DlPointMode mode,
 
   FML_DCHECK(count < DlOpReceiver::kMaxDrawPointsCount);
   int bytes = count * sizeof(DlPoint);
+#ifdef FLUTTER_RUST_OPTIMIZED
+  if (count >= 4) {
+    AccumulationResult rust_result;
+    flutter_rust_accumulate_points_batch(
+        reinterpret_cast<const float*>(pts), count, &rust_result);
+    if (rust_result.is_empty) {
+      return;
+    }
+    DlRect bounds = DlRect::MakeLTRB(
+        rust_result.min_x, rust_result.min_y,
+        rust_result.max_x, rust_result.max_y);
+    if (!AccumulateOpBounds(bounds, flags)) {
+      return;
+    }
+  } else {
+#endif
   AccumulationRect accumulator;
   for (size_t i = 0; i < count; i++) {
     accumulator.accumulate(pts[i]);
@@ -1364,6 +1384,9 @@ void DisplayListBuilder::drawPoints(DlPointMode mode,
   if (!AccumulateOpBounds(accumulator.GetBounds(), flags)) {
     return;
   }
+#ifdef FLUTTER_RUST_OPTIMIZED
+  }
+#endif
 
   void* data_ptr;
   switch (mode) {
@@ -1547,6 +1570,37 @@ void DisplayListBuilder::drawAtlas(const sk_sp<DlImage> atlas,
   if (result == OpResult::kNoEffect) {
     return;
   }
+#ifdef FLUTTER_RUST_OPTIMIZED
+  if (count >= 2) {
+    // Compute all quad points in C++, then batch-accumulate in Rust
+    std::vector<DlPoint> all_quads(count * 4);
+    DlQuad quad;
+    for (int i = 0; i < count; i++) {
+      const DlRect& src = tex[i];
+      xform[i].GetQuad(src.GetWidth(), src.GetHeight(), quad);
+      all_quads[i * 4] = quad[0];
+      all_quads[i * 4 + 1] = quad[1];
+      all_quads[i * 4 + 2] = quad[2];
+      all_quads[i * 4 + 3] = quad[3];
+    }
+    AccumulationResult rust_result;
+    flutter_rust_accumulate_points_batch(
+        reinterpret_cast<const float*>(all_quads.data()),
+        count * 4, &rust_result);
+    if (rust_result.is_empty) {
+      return;
+    }
+    DlRect bounds = DlRect::MakeLTRB(
+        rust_result.min_x, rust_result.min_y,
+        rust_result.max_x, rust_result.max_y);
+    if (!AccumulateOpBounds(bounds, flags)) {
+      return;
+    }
+    if (rust_result.overlap_detected) {
+      current_layer().layer_local_accumulator.record_overlapping_bounds();
+    }
+  } else {
+#endif
   DlQuad quad;
   AccumulationRect accumulator;
   for (int i = 0; i < count; i++) {
@@ -1574,6 +1628,9 @@ void DisplayListBuilder::drawAtlas(const sk_sp<DlImage> atlas,
   if (accumulator.overlap_detected()) {
     current_layer().layer_local_accumulator.record_overlapping_bounds();
   }
+#ifdef FLUTTER_RUST_OPTIMIZED
+  }
+#endif
 
   int bytes = count * (sizeof(DlRSTransform) + sizeof(DlRect));
   void* data_ptr;

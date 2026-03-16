@@ -6,9 +6,37 @@
 
 #include <optional>
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+#include <vector>
+
+// Rust FFI for layer bounds computation (Phase 2 optimization)
+struct RustRect {
+  float left;
+  float top;
+  float right;
+  float bottom;
+};
+
+extern "C" void flutter_rust_compute_layer_bounds(
+    const RustRect* rects,
+    size_t count,
+    RustRect* out_union,
+    bool* out_has_overlap);
+
+// "Fat FFI" - batch union + post-operation in one Rust call
+// Post-op types: 0=none, 1=transform, 2=clip_rect, 3=shift
+extern "C" void flutter_rust_preroll_compute(
+    const RustRect* rects,
+    size_t count,
+    uint32_t post_op_type,
+    const float* post_op_data,
+    RustRect* out_bounds,
+    bool* out_has_overlap);
+#endif  // FLUTTER_RUST_OPTIMIZED
+
 namespace flutter {
 
-ContainerLayer::ContainerLayer() {}
+ContainerLayer::ContainerLayer() : child_paint_bounds_(SkRect::MakeEmpty()) {}
 
 void ContainerLayer::Diff(DiffContext* context, const Layer* old_layer) {
   auto old_container = static_cast<const ContainerLayer*>(old_layer);
@@ -108,7 +136,7 @@ void ContainerLayer::Add(std::shared_ptr<Layer> layer) {
 }
 
 void ContainerLayer::Preroll(PrerollContext* context) {
-  DlRect child_paint_bounds;
+  SkRect child_paint_bounds = SkRect::MakeEmpty();
   PrerollChildren(context, &child_paint_bounds);
   set_paint_bounds(child_paint_bounds);
 }
@@ -119,8 +147,15 @@ void ContainerLayer::Paint(PaintContext& context) const {
   PaintChildren(context);
 }
 
+static bool safe_intersection_test(const SkRect* rect1, const SkRect& rect2) {
+  if (rect1->isEmpty() || rect2.isEmpty()) {
+    return false;
+  }
+  return rect1->intersects(rect2);
+}
+
 void ContainerLayer::PrerollChildren(PrerollContext* context,
-                                     DlRect* child_paint_bounds) {
+                                     SkRect* child_paint_bounds) {
   // Platform views have no children, so context->has_platform_view should
   // always be false.
   FML_DCHECK(!context->has_platform_view);
@@ -129,6 +164,12 @@ void ContainerLayer::PrerollChildren(PrerollContext* context,
   bool child_has_platform_view = false;
   bool child_has_texture_layer = false;
   bool all_renderable_state_flags = LayerStateStack::kCallerCanApplyAnything;
+
+#ifdef FLUTTER_RUST_OPTIMIZED
+  // Collect child bounds for Rust SIMD batch processing
+  std::vector<RustRect> child_rects;
+  child_rects.reserve(layers_.size());
+#endif
 
   for (auto& layer : layers_) {
     // Reset context->has_platform_view and context->has_texture_layer to false
@@ -144,19 +185,55 @@ void ContainerLayer::PrerollChildren(PrerollContext* context,
     layer->Preroll(context);
 
     all_renderable_state_flags &= context->renderable_state_flags;
-    if (child_paint_bounds->IntersectsWithRect(layer->paint_bounds())) {
+    if (safe_intersection_test(child_paint_bounds, layer->paint_bounds())) {
       // This will allow inheritance by a linear sequence of non-overlapping
       // children, but will fail with a grid or other arbitrary 2D layout.
       // See https://github.com/flutter/flutter/issues/93899
       all_renderable_state_flags = 0;
     }
-    *child_paint_bounds = child_paint_bounds->Union(layer->paint_bounds());
+
+#ifdef FLUTTER_RUST_OPTIMIZED
+    // Collect child bounds for Rust batch processing
+    const SkRect& bounds = layer->paint_bounds();
+    child_rects.push_back({
+      bounds.fLeft,
+      bounds.fTop,
+      bounds.fRight,
+      bounds.fBottom
+    });
+#else
+    child_paint_bounds->join(layer->paint_bounds());
+#endif
 
     child_has_platform_view =
         child_has_platform_view || context->has_platform_view;
     child_has_texture_layer =
         child_has_texture_layer || context->has_texture_layer;
   }
+
+#ifdef FLUTTER_RUST_OPTIMIZED
+  // Use Rust SIMD-optimized batch bounds union computation
+  if (!child_rects.empty()) {
+    RustRect union_rect;
+    bool has_overlap = false;
+
+    flutter_rust_compute_layer_bounds(
+        child_rects.data(),
+        child_rects.size(),
+        &union_rect,
+        &has_overlap);
+
+    *child_paint_bounds = SkRect::MakeLTRB(
+        union_rect.left,
+        union_rect.top,
+        union_rect.right,
+        union_rect.bottom);
+
+    if (has_overlap) {
+      all_renderable_state_flags = 0;
+    }
+  }
+#endif
 
   context->has_platform_view = child_has_platform_view;
   context->has_texture_layer = child_has_texture_layer;
@@ -186,5 +263,80 @@ void ContainerLayer::PaintChildren(PaintContext& context) const {
     }
   }
 }
+
+#ifdef FLUTTER_RUST_OPTIMIZED
+void ContainerLayer::PrerollChildren(PrerollContext* context,
+                                     SkRect* child_paint_bounds,
+                                     uint32_t post_op_type,
+                                     const float* post_op_data) {
+  FML_DCHECK(!context->has_platform_view);
+  FML_DCHECK(!context->has_texture_layer);
+
+  bool child_has_platform_view = false;
+  bool child_has_texture_layer = false;
+  bool all_renderable_state_flags = LayerStateStack::kCallerCanApplyAnything;
+
+  // Collect child bounds for Rust batch processing
+  std::vector<RustRect> child_rects;
+  child_rects.reserve(layers_.size());
+
+  for (auto& layer : layers_) {
+    context->has_platform_view = false;
+    context->has_texture_layer = false;
+    context->renderable_state_flags = 0;
+
+    layer->Preroll(context);
+
+    all_renderable_state_flags &= context->renderable_state_flags;
+    if (safe_intersection_test(child_paint_bounds, layer->paint_bounds())) {
+      all_renderable_state_flags = 0;
+    }
+
+    const SkRect& bounds = layer->paint_bounds();
+    child_rects.push_back({
+      bounds.fLeft,
+      bounds.fTop,
+      bounds.fRight,
+      bounds.fBottom
+    });
+
+    child_has_platform_view =
+        child_has_platform_view || context->has_platform_view;
+    child_has_texture_layer =
+        child_has_texture_layer || context->has_texture_layer;
+  }
+
+  // Use Rust "Fat FFI" - union + post-op in one call
+  if (!child_rects.empty()) {
+    RustRect result;
+    bool has_overlap = false;
+
+    flutter_rust_preroll_compute(
+        child_rects.data(),
+        child_rects.size(),
+        post_op_type,
+        post_op_data,
+        &result,
+        &has_overlap);
+
+    *child_paint_bounds = SkRect::MakeLTRB(
+        result.left,
+        result.top,
+        result.right,
+        result.bottom);
+
+    if (has_overlap) {
+      all_renderable_state_flags = 0;
+    }
+  }
+
+  context->has_platform_view = child_has_platform_view;
+  context->has_texture_layer = child_has_texture_layer;
+  context->renderable_state_flags = all_renderable_state_flags;
+  set_subtree_has_platform_view(child_has_platform_view);
+  set_children_renderable_state_flags(all_renderable_state_flags);
+  set_child_paint_bounds(*child_paint_bounds);
+}
+#endif  // FLUTTER_RUST_OPTIMIZED
 
 }  // namespace flutter

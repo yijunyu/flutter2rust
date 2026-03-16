@@ -132,6 +132,7 @@ source_set("display_list") {
     "//flutter/fml",
     "//flutter/impeller/runtime_stage",
     "//flutter/impeller/typographer",
+    "//flutter/shell/common/rust_optimized",
     "//flutter/skia",
   ]
 

@@ -5,8 +5,25 @@
 #include "flutter/shell/common/rasterizer.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <utility>
+
+// Performance comparison: C++ original vs Rust optimized
+// Set to 1 to use Rust optimized path, 0 for original C++
+#ifndef USE_RUST_OPTIMIZED_DRAW_TO_SURFACES
+#define USE_RUST_OPTIMIZED_DRAW_TO_SURFACES 1  // ENABLED for testing
+#endif
+
+// Set to 1 to enable timing instrumentation
+#ifndef RASTERIZER_TIMING_ENABLED
+#define RASTERIZER_TIMING_ENABLED 1
+#endif
+
+#if USE_RUST_OPTIMIZED_DRAW_TO_SURFACES
+#include "flutter/shell/common/rust_optimized/rust_optimized.h"
+#endif
 
 #include "display_list/dl_builder.h"
 #include "flow/frame_timings.h"
@@ -51,6 +68,64 @@
 #endif
 
 namespace flutter {
+
+// ============================================================================
+// Performance Timing Instrumentation for DrawToSurfaces
+// Measures C++ original vs Rust optimized performance
+// ============================================================================
+#if RASTERIZER_TIMING_ENABLED
+namespace {
+
+struct DrawToSurfacesTiming {
+  std::atomic<uint64_t> filter_time_ns{0};      // First traverse: filter tasks
+  std::atomic<uint64_t> ptime_calc_ns{0};       // Presentation time calculation
+  std::atomic<uint64_t> draw_loop_ns{0};        // Second traverse: draw loop
+  std::atomic<uint64_t> total_time_ns{0};       // Total DrawToSurfacesUnsafe
+  std::atomic<uint64_t> call_count{0};          // Number of calls
+
+  void Reset() {
+    filter_time_ns = 0;
+    ptime_calc_ns = 0;
+    draw_loop_ns = 0;
+    total_time_ns = 0;
+    call_count = 0;
+  }
+
+  void LogStats(const char* label) {
+    uint64_t count = call_count.load();
+    if (count == 0) return;
+
+    FML_LOG(INFO) << "=== DrawToSurfaces Timing (" << label << ") ===";
+    FML_LOG(INFO) << "  Calls: " << count;
+    FML_LOG(INFO) << "  Filter (avg):  " << (filter_time_ns.load() / count) << " ns";
+    FML_LOG(INFO) << "  PTime (avg):   " << (ptime_calc_ns.load() / count) << " ns";
+    FML_LOG(INFO) << "  DrawLoop (avg): " << (draw_loop_ns.load() / count) << " ns";
+    FML_LOG(INFO) << "  Total (avg):   " << (total_time_ns.load() / count) << " ns";
+  }
+};
+
+// Global timing accumulators
+DrawToSurfacesTiming g_timing;
+
+class ScopedTimer {
+ public:
+  ScopedTimer(std::atomic<uint64_t>& accumulator)
+      : accumulator_(accumulator),
+        start_(std::chrono::high_resolution_clock::now()) {}
+
+  ~ScopedTimer() {
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start_);
+    accumulator_.fetch_add(duration.count(), std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<uint64_t>& accumulator_;
+  std::chrono::high_resolution_clock::time_point start_;
+};
+
+}  // namespace
+#endif  // RASTERIZER_TIMING_ENABLED
 
 // The rasterizer will tell Skia to purge cached resources that have not been
 // used within this interval.
@@ -703,10 +778,81 @@ Rasterizer::DoDrawResult Rasterizer::DrawToSurfaces(
 std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
     FrameTimingsRecorder& frame_timings_recorder,
     std::vector<std::unique_ptr<LayerTreeTask>> tasks) {
+#if RASTERIZER_TIMING_ENABLED
+  auto total_start = std::chrono::high_resolution_clock::now();
+#endif
+
+  // Log entry to DrawToSurfacesUnsafe
+  FML_LOG(INFO) << "[RUST DEBUG] DrawToSurfacesUnsafe called with " << tasks.size() << " tasks";
+
   compositor_context_->ui_time().SetLapTime(
       frame_timings_recorder.GetBuildDuration());
 
+  // ========================================================================
   // First traverse: Filter out discarded trees
+  // ========================================================================
+#if RASTERIZER_TIMING_ENABLED
+  auto filter_start = std::chrono::high_resolution_clock::now();
+#endif
+
+#if USE_RUST_OPTIMIZED_DRAW_TO_SURFACES
+  // ===== ACTUAL RUST INTEGRATION =====
+  // Use Rust FilterDrawTasks for batched filtering
+
+  // Prepare task info array for Rust
+  std::vector<DrawTaskInfo> task_info(tasks.size());
+  std::vector<const void*> layer_tree_ptrs(tasks.size());
+
+  for (size_t i = 0; i < tasks.size(); ++i) {
+    LayerTreeTask& task = *tasks[i];
+    task_info[i].view_id = task.view_id;
+    task_info[i].device_pixel_ratio = 1.0f;  // Will be set properly in draw loop
+    task_info[i].frame_width = 0;
+    task_info[i].frame_height = 0;
+    task_info[i].should_discard = 0;  // Will be set by Rust
+    layer_tree_ptrs[i] = task.layer_tree.get();
+  }
+
+  // Define callback that Rust will use to check if layer should be discarded
+  auto should_discard_lambda = [this](int64_t view_id, const void* layer_tree_ptr) -> int {
+    const flutter::LayerTree* tree = static_cast<const flutter::LayerTree*>(layer_tree_ptr);
+    return delegate_.ShouldDiscardLayerTree(view_id, *tree) ? 1 : 0;
+  };
+
+  // Convert lambda to C function pointer (workaround for FFI)
+  static thread_local decltype(should_discard_lambda)* lambda_ptr = nullptr;
+  lambda_ptr = &should_discard_lambda;
+
+  auto should_discard_c = [](int64_t view_id, const void* layer_tree_ptr) -> int {
+    return (*lambda_ptr)(view_id, layer_tree_ptr);
+  };
+
+  // Call Rust FilterDrawTasks function (ACTUAL RUST CALL!)
+  int kept_count = RustOptimizedDrawToSurfaces::FilterDrawTasks(
+      task_info.data(),
+      layer_tree_ptrs.data(),
+      tasks.size(),
+      should_discard_c);
+
+  // Apply discard flags from Rust
+  auto task_iter = tasks.begin();
+  size_t idx = 0;
+  while (task_iter != tasks.end()) {
+    if (task_info[idx].should_discard) {
+      EnsureViewRecord((*task_iter)->view_id).last_draw_status =
+          DrawSurfaceStatus::kDiscarded;
+      task_iter = tasks.erase(task_iter);
+    } else {
+      ++task_iter;
+    }
+    ++idx;
+  }
+
+  // Log that we actually used Rust
+  FML_LOG(INFO) << "[RUST] FilterDrawTasks processed " << task_info.size()
+                << " tasks, kept " << kept_count << " tasks";
+#else
+  // Original C++ path
   auto task_iter = tasks.begin();
   while (task_iter != tasks.end()) {
     LayerTreeTask& task = **task_iter;
@@ -718,9 +864,25 @@ std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
       ++task_iter;
     }
   }
+#endif
+
+#if RASTERIZER_TIMING_ENABLED
+  auto filter_end = std::chrono::high_resolution_clock::now();
+  g_timing.filter_time_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(filter_end - filter_start).count(),
+      std::memory_order_relaxed);
+#endif
+
   if (tasks.empty()) {
     frame_timings_recorder.RecordRasterStart(fml::TimePoint::Now());
     frame_timings_recorder.RecordRasterEnd();
+#if RASTERIZER_TIMING_ENABLED
+    g_timing.call_count.fetch_add(1, std::memory_order_relaxed);
+    auto total_end = std::chrono::high_resolution_clock::now();
+    g_timing.total_time_ns.fetch_add(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(total_end - total_start).count(),
+        std::memory_order_relaxed);
+#endif
     return nullptr;
   }
 
@@ -731,21 +893,64 @@ std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
                                         raster_thread_merger_);
   }
 
+  // ========================================================================
+  // Presentation time calculation
+  // ========================================================================
+#if RASTERIZER_TIMING_ENABLED
+  auto ptime_start = std::chrono::high_resolution_clock::now();
+#endif
+
   std::optional<fml::TimePoint> presentation_time = std::nullopt;
   // TODO (https://github.com/flutter/flutter/issues/105596): this can be in
   // the past and might need to get snapped to future as this frame could
   // have been resubmitted. `presentation_time` on SubmitInfo is not set
   // in this case.
+#if USE_RUST_OPTIMIZED_DRAW_TO_SURFACES
+  // ===== ACTUAL RUST INTEGRATION =====
+  // Use Rust GetPresentationTime for validation
+  {
+    const auto vsync_target_time = frame_timings_recorder.GetVsyncTargetTime();
+    const auto now = fml::TimePoint::Now();
+
+    int64_t vsync_micros = vsync_target_time.ToEpochDelta().ToMicroseconds();
+    int64_t now_micros = now.ToEpochDelta().ToMicroseconds();
+
+    // Call Rust function to validate presentation time (ACTUAL RUST CALL!)
+    int64_t valid_time = RustOptimizedFrameTiming::GetPresentationTime(
+        vsync_micros, now_micros);
+
+    if (valid_time >= 0) {
+      presentation_time = fml::TimePoint::FromEpochDelta(
+          fml::TimeDelta::FromMicroseconds(valid_time));
+      FML_LOG(INFO) << "[RUST] GetPresentationTime: vsync="
+                    << vsync_micros << "us, valid=" << valid_time << "us";
+    }
+  }
+#else
   {
     const auto vsync_target_time = frame_timings_recorder.GetVsyncTargetTime();
     if (vsync_target_time > fml::TimePoint::Now()) {
       presentation_time = vsync_target_time;
     }
   }
+#endif
+
+#if RASTERIZER_TIMING_ENABLED
+  auto ptime_end = std::chrono::high_resolution_clock::now();
+  g_timing.ptime_calc_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(ptime_end - ptime_start).count(),
+      std::memory_order_relaxed);
+#endif
 
   frame_timings_recorder.RecordRasterStart(fml::TimePoint::Now());
 
-  // Second traverse: draw all layer trees.
+  // ========================================================================
+  // Second traverse: draw all layer trees
+  // ========================================================================
+#if RASTERIZER_TIMING_ENABLED
+  auto draw_start = std::chrono::high_resolution_clock::now();
+#endif
+
   std::vector<std::unique_ptr<LayerTreeTask>> resubmitted_tasks;
   for (std::unique_ptr<LayerTreeTask>& task : tasks) {
     int64_t view_id = task->view_id;
@@ -766,6 +971,13 @@ std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
           view_id, std::move(layer_tree), device_pixel_ratio));
     }
   }
+
+#if RASTERIZER_TIMING_ENABLED
+  auto draw_end = std::chrono::high_resolution_clock::now();
+  g_timing.draw_loop_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(draw_end - draw_start).count(),
+      std::memory_order_relaxed);
+#endif
   // TODO(dkwingsmt): Pass in raster cache(s) for all views.
   // See https://github.com/flutter/flutter/issues/135530, item 4.
   frame_timings_recorder.RecordRasterEnd(
@@ -778,6 +990,24 @@ std::unique_ptr<FrameItem> Rasterizer::DrawToSurfacesUnsafe(
     surface_->GetContext()->performDeferredCleanup(kSkiaCleanupExpiration);
   }
 #endif  //  !SLIMPELLER
+
+#if RASTERIZER_TIMING_ENABLED
+  // Record total time and increment call count
+  auto total_end = std::chrono::high_resolution_clock::now();
+  g_timing.total_time_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(total_end - total_start).count(),
+      std::memory_order_relaxed);
+  uint64_t count = g_timing.call_count.fetch_add(1, std::memory_order_relaxed) + 1;
+
+  // Log timing stats every 100 calls
+  if (count % 100 == 0) {
+#if USE_RUST_OPTIMIZED_DRAW_TO_SURFACES
+    g_timing.LogStats("Rust Optimized");
+#else
+    g_timing.LogStats("C++ Original");
+#endif
+  }
+#endif  // RASTERIZER_TIMING_ENABLED
 
   if (resubmitted_tasks.empty()) {
     return nullptr;

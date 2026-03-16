@@ -65,7 +65,7 @@ template("dart_embedder_resources") {
 source_set("platform_message_handler") {
   sources = [ "platform_message_handler.h" ]
   public_configs = [ "//flutter:config" ]
-  deps = [ "//flutter/fml:fml" ]
+  deps = [ "//flutter/fml" ]
 }
 
 source_set("display") {
@@ -78,6 +78,81 @@ source_set("display") {
   ]
   public_configs = [ "//flutter:config" ]
   deps = [ "//flutter/fml:fml" ]
+}
+
+# Cross-language LTO configuration
+# When enabled, LLVM can optimize across Rust/C++ boundaries
+config("cross_language_lto_config") {
+  if (is_clang && !is_debug) {
+    # Enable thin LTO for C++ code to match Rust's LTO
+    cflags = [
+      "-flto=thin",
+      "-fwhole-program-vtables",
+    ]
+    ldflags = [
+      "-flto=thin",
+      "-fuse-ld=lld",
+    ]
+  }
+}
+
+# Build Rust-optimized library with cross-language LTO support
+action("build_rust_optimized") {
+  script = "//build/rust_build_ohos.py"
+  rust_lib = "$target_gen_dir/rust_optimized/libflutter_rust_optimized.a"
+  outputs = [ rust_lib ]
+
+  # Pass LTO flag to Rust build
+  args = [
+    rebase_path("rust_optimized"),
+    rebase_path(rust_lib),
+    target_os,
+    target_cpu
+  ]
+
+  # Add --lto flag for release builds
+  # if (!is_debug) {
+  #   args += [ "--lto" ]
+  # }
+
+  # Add --simd flag to enable SIMD optimizations
+  # args += [ "--simd" ]
+
+  inputs = [
+    "rust_optimized/Cargo.toml",
+    "rust_optimized/Cargo.lock",
+    "rust_optimized/src/lib.rs",
+  ]
+}
+
+group("rust_optimized_lib") {
+  deps = [ ":build_rust_optimized" ]
+
+  # Apply cross-language LTO config to dependents
+  public_configs = [ ":cross_language_lto_config" ]
+}
+
+# CXX Bridge generated code for zero-overhead Rust FFI
+# TODO: Re-enable when CXX bridge is fully implemented
+# source_set("rust_cxx_bridge") {
+#   sources = [
+#     "rust_optimized/cxx_generated/flutter_rust_cxx.cc",
+#   ]
+#
+#   include_dirs = [
+#     "rust_optimized/cxx_generated",
+#   ]
+#
+#   public_configs = [ "//flutter:config" ]
+#
+#   deps = [ ":build_rust_optimized" ]
+# }
+
+config("cxx_bridge_config") {
+  include_dirs = [
+    "rust_optimized/cxx_generated",
+  ]
+  defines = [ "USE_CXX_BRIDGE" ]
 }
 
 source_set("common") {
@@ -104,6 +179,8 @@ source_set("common") {
     "resource_cache_limit_calculator.h",
     "run_configuration.cc",
     "run_configuration.h",
+    "rust_optimized/rust_optimized.cc",
+    "rust_optimized/rust_optimized.h",
     "serialization_callbacks.cc",
     "serialization_callbacks.h",
     "shell.cc",
@@ -148,9 +225,13 @@ source_set("common") {
     "//flutter/lib/ui",
     "//flutter/runtime",
     "//flutter/shell/common:base64",
+    "//flutter/shell/common:rust_optimized_lib",
     "//flutter/shell/profiling",
     "//flutter/skia",
   ]
+
+  # Link Rust static library
+  libs = [ "$target_gen_dir/rust_optimized/libflutter_rust_optimized.a" ]
 
   if (impeller_supports_rendering) {
     sources += [
@@ -183,9 +264,13 @@ template("shell_host_executable") {
 
     deps += [
       ":common",
+      ":rust_optimized_lib",
       "//flutter/lib/snapshot",
       "//flutter/runtime:libdart",
     ]
+
+    # Link Rust static library
+    libs = [ "$target_gen_dir/rust_optimized/libflutter_rust_optimized.a" ]
 
     public_configs = [ "//flutter:export_dynamic_symbols" ]
   }
@@ -224,6 +309,22 @@ if (enable_unittests) {
       "//flutter/testing:testing_lib",
     ]
   }
+
+  # Rust vs C++ comparison benchmarks
+  # TODO: Re-enable when CXX bridge is fully implemented
+  # shell_host_executable("rust_cpp_benchmarks") {
+  #   sources = [
+  #     "rust_cpp_comparison_benchmarks.cc",
+  #   ]
+  #
+  #   deps = [
+  #     ":base64",
+  #     ":rust_cxx_bridge",
+  #     "//flutter/fml",
+  #   ]
+  #
+  #   configs += [ ":cxx_bridge_config" ]
+  # }
 
   config("shell_test_fixture_sources_config") {
     defines = [

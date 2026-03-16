@@ -7,6 +7,10 @@
 #include "flutter/display_list/utils/dl_accumulation_rect.h"
 #include "flutter/fml/logging.h"
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+#include "flutter/shell/common/rust_optimized/rust_optimized.h"
+#endif
+
 namespace flutter {
 
 using Flags = DlVertices::Builder::Flags;
@@ -90,6 +94,19 @@ size_t DlVertices::size() const {
 }
 
 static DlRect compute_bounds(const DlPoint* points, int count) {
+#ifdef FLUTTER_RUST_OPTIMIZED
+  if (count >= 4) {
+    flutter::AccumulationResult rust_result;
+    flutter_rust_accumulate_points_batch(
+        reinterpret_cast<const float*>(points), count, &rust_result);
+    if (rust_result.is_empty) {
+      return DlRect::MakeEmpty();
+    }
+    return DlRect::MakeLTRB(
+        rust_result.min_x, rust_result.min_y,
+        rust_result.max_x, rust_result.max_y);
+  }
+#endif
   AccumulationRect accumulator;
   for (int i = 0; i < count; i++) {
     accumulator.accumulate(points[i]);

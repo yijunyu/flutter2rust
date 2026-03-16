@@ -113,6 +113,12 @@ config("compiler") {
       ldflags += [ "-Wl,--fatal-warnings" ]
     }
 
+    # OHOS: Allow duplicate symbol definitions from Rust compiler_builtins and libcxx
+    # Both define __muloti4 (128-bit integer multiplication with overflow)
+    if (is_ohos) {
+      ldflags += [ "-Wl,--allow-multiple-definition" ]
+    }
+
     # Common options for AddressSanitizer, LeakSanitizer, ThreadSanitizer and
     # MemorySanitizer
     if (using_sanitizer) {
@@ -945,8 +951,13 @@ config("optimize") {
   }
 
   lto_flags = []
-  if (enable_lto && (is_ios || is_mac || is_android || is_fuchsia || is_wasm)) {
-    lto_flags += [ "-flto" ]
+  if (enable_lto && (is_ios || is_mac || is_android || is_fuchsia || is_wasm || is_ohos)) {
+    lto_flags += [ "-flto=thin" ]
+    if (is_ohos) {
+      # Disable split LTO unit to match Rust's LTO settings for cross-language LTO
+      # Rust doesn't have -fsplit-lto-unit equivalent, so C++ must disable it
+      lto_flags += [ "-fno-split-lto-unit" ]
+    }
   }
 
   ldflags = common_optimize_on_ldflags + lto_flags

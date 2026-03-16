@@ -7,6 +7,10 @@
 
 #include "flutter/fml/logging.h"
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+#include "flutter/shell/common/rust_optimized/rust_optimized.h"
+#endif
+
 namespace flutter {
 
 DlRTree::DlRTree(const DlRect rects[],
@@ -148,6 +152,31 @@ void DlRTree::search(const DlRect& query, std::vector<int>* results) const {
     FML_DCHECK(leaf_count_ == 0);
     return;
   }
+#ifdef FLUTTER_RUST_OPTIMIZED
+  // Iterative Rust traversal replaces recursive C++ search.
+  // Uses the same node layout as flutter_rust_rtree_search_and_consolidate.
+  if (leaf_count_ >= 4) {
+    size_t out_capacity = leaf_count_;
+    std::vector<int32_t> out_indices(out_capacity);
+    size_t out_count = 0;
+    int32_t rc = flutter_rust_rtree_search(
+        reinterpret_cast<const uint8_t*>(nodes_.data()),
+        nodes_.size(),
+        leaf_count_,
+        query.GetLeft(), query.GetTop(), query.GetRight(), query.GetBottom(),
+        out_indices.data(),
+        out_capacity,
+        &out_count);
+    if (rc == 0) {
+      results->reserve(results->size() + out_count);
+      for (size_t i = 0; i < out_count; i++) {
+        results->push_back(static_cast<int>(out_indices[i]));
+      }
+      return;
+    }
+    // Fall through to C++ path on error
+  }
+#endif
   const Node& root = nodes_.back();
   if (root.bounds.IntersectsWithRect(query)) {
     if (nodes_.size() == 1) {
@@ -162,7 +191,34 @@ void DlRTree::search(const DlRect& query, std::vector<int>* results) const {
 
 std::list<DlRect> DlRTree::searchAndConsolidateRects(const DlRect& query,
                                                      bool deband) const {
-  // Get the indexes for the operations that intersect with the query rect.
+#ifdef FLUTTER_RUST_OPTIMIZED
+  // Combined Rust search + consolidate: eliminates intermediate vectors
+  // and merges tree traversal with sweep-line in a single FFI call.
+  if (leaf_count_ >= 4 && !nodes_.empty()) {
+    size_t out_capacity = leaf_count_;  // worst case: all leaves match
+    std::vector<DlRect> out(out_capacity);
+    size_t out_count = 0;
+    int32_t rc = flutter_rust_rtree_search_and_consolidate(
+        reinterpret_cast<const uint8_t*>(nodes_.data()),
+        nodes_.size(),
+        leaf_count_,
+        query.GetLeft(), query.GetTop(), query.GetRight(), query.GetBottom(),
+        deband ? 1 : 0,
+        reinterpret_cast<float*>(out.data()),
+        out_capacity,
+        &out_count);
+    if (rc == 0) {
+      std::list<DlRect> final_results;
+      for (size_t i = 0; i < out_count; i++) {
+        final_results.push_back(out[i]);
+      }
+      return final_results;
+    }
+    // Fall through to C++ path on error (rc == 1: buffer too small, rc == 2: invalid)
+  }
+#endif
+
+  // C++ fallback path: used for < 4 leaves or when Rust search returns an error
   std::vector<int> intermediary_results;
   search(query, &intermediary_results);
 
@@ -172,8 +228,38 @@ std::list<DlRect> DlRTree::searchAndConsolidateRects(const DlRect& query,
     DlIRect current_record_rect = DlIRect::RoundOut(bounds(index));
     rects.push_back(current_record_rect);
   }
-  DlRegion region(rects);
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+  if (rects.size() >= 2) {
+    // Use Rust sweep-line consolidation even in the fallback path.
+    // Input: flat int32 array (left, top, right, bottom per rect).
+    // Output: non-overlapping rects.
+    size_t out_capacity = rects.size();
+    std::vector<int32_t> out_buf(out_capacity * 4);
+    size_t out_count = 0;
+    int32_t out_bounds[4];
+    int32_t rc = flutter_rust_region_consolidate_rects(
+        reinterpret_cast<const int32_t*>(rects.data()),
+        rects.size(),
+        deband ? 1 : 0,
+        out_buf.data(),
+        out_capacity,
+        &out_count,
+        out_bounds);
+    if (rc == 0) {
+      std::list<DlRect> final_results;
+      for (size_t i = 0; i < out_count; i++) {
+        final_results.push_back(DlRect::Make(DlIRect::MakeLTRB(
+            out_buf[i * 4], out_buf[i * 4 + 1],
+            out_buf[i * 4 + 2], out_buf[i * 4 + 3])));
+      }
+      return final_results;
+    }
+    // Fall through to C++ DlRegion on error
+  }
+#endif
+
+  DlRegion region(rects);
   auto non_overlapping_rects = region.getRects(deband);
   std::list<DlRect> final_results;
   for (const auto& rect : non_overlapping_rects) {

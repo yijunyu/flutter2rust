@@ -99,6 +99,7 @@ source_set("flow") {
     "//flutter/common/graphics",
     "//flutter/display_list",
     "//flutter/fml",
+    "//flutter/shell/common/rust_optimized",
     "//flutter/txt",
   ]
 

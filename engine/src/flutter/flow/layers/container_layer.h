@@ -47,6 +47,14 @@ class ContainerLayer : public Layer {
  protected:
   void PrerollChildren(PrerollContext* context, DlRect* child_paint_bounds);
 
+#ifdef FLUTTER_RUST_OPTIMIZED
+  // "Fat FFI" overload: computes union of child bounds AND applies a
+  // post-operation (transform, clip, shift) in a single Rust FFI call.
+  // Post-op types: 0=none, 1=transform(16 floats), 2=clip_rect(4 floats), 3=shift(2 floats)
+  void PrerollChildren(PrerollContext* context, SkRect* child_paint_bounds,
+                       uint32_t post_op_type, const float* post_op_data);
+#endif
+
  private:
   std::vector<std::shared_ptr<Layer>> layers_;
   DlRect child_paint_bounds_;

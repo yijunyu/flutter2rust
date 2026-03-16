@@ -1,0 +1,9 @@
+#!/bin/bash
+exec /home/y00577373/llvm-18.1.8/clang_linux-x86_64-llvm-18.1.8-20250822/bin/clang++ \
+    --target=aarch64-linux-ohos \
+    --sysroot=/home/y00577373/ohos-sdk/ohos-sdk/linux/native/native/sysroot \
+    -D__MUSL__ \
+    -nostdinc++ \
+    -I/home/y00577373/llvm-18.1.8/clang_linux-x86_64-llvm-18.1.8-20250822/include/libcxx-ohos/include/c++/v1 \
+    -L/home/y00577373/llvm-18.1.8/clang_linux-x86_64-llvm-18.1.8-20250822/lib/aarch64-linux-ohos \
+    "$@"

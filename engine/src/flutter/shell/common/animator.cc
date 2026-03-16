@@ -43,6 +43,8 @@ Animator::Animator(Delegate& delegate,
 #endif  // SHELL_ENABLE_METAL
       pending_frame_semaphore_(1),
       weak_factory_(this) {
+  // Initialize Rust-optimized idle callback
+  // rust_idle_callback_.Initialize(this);
 }
 
 Animator::~Animator() = default;
@@ -90,6 +92,7 @@ void Animator::BeginFrame(
   }
 
   frame_scheduled_ = false;
+  // rust_idle_callback_.UpdateFrameScheduled(false);
   regenerate_layer_trees_ = false;
   pending_frame_semaphore_.Signal();
 
@@ -115,6 +118,10 @@ void Animator::BeginFrame(
   const fml::TimePoint frame_target_time =
       frame_timings_recorder_->GetVsyncTargetTime();
   dart_frame_deadline_ = frame_target_time.ToEpochDelta();
+    
+  // rust_idle_callback_.UpdateFrameScheduled(frame_scheduled_);
+  // rust_idle_callback_.UpdateDeadline(dart_frame_deadline_);
+  
   uint64_t frame_number = frame_timings_recorder_->GetFrameNumber();
   delegate_.OnAnimatorBeginFrame(frame_target_time, frame_number);
 }
@@ -162,14 +169,19 @@ void Animator::EndFrame() {
     // VM when we are about to schedule a frame in the next vsync, the idea
     // being that if there have been three vsyncs with no frames it's a good
     // time to start doing GC work.
+    // Use Rust-optimized idle callback for better performance
     task_runners_.GetUITaskRunner()->PostDelayedTask(
         [self = weak_factory_.GetWeakPtr()]() {
           if (!self) {
             return;
           }
-          // If there's a frame scheduled, bail.
-          // If there's no frame scheduled, but we're not yet past the last
-          // vsync deadline, bail.
+          // Update state before executing Rust optimization
+          // self->rust_idle_callback_.UpdateFrameScheduled(self->frame_scheduled_);
+          // self->rust_idle_callback_.UpdateDeadline(self->dart_frame_deadline_);
+          // Execute Rust-optimized idle callback
+          // This replaces the C++ lambda with optimized Rust implementation
+          // FML_LOG(WARNING) << "call execute now";
+          // self->rust_idle_callback_.Execute();
           if (!self->frame_scheduled_) {
             auto now =
                 fml::TimeDelta::FromMicroseconds(Dart_TimelineGetMicros());
@@ -271,6 +283,7 @@ void Animator::RequestFrame(bool regenerate_layer_trees) {
         self->AwaitVSync();
       });
   frame_scheduled_ = true;
+  // rust_idle_callback_.UpdateFrameScheduled(true);
 }
 
 void Animator::AwaitVSync() {

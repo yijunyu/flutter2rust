@@ -60,9 +60,30 @@ class ClipShapeLayer : public CacheableContainerLayer {
     ApplyClip(mutator);
 
     DlRect child_paint_bounds;
+#ifdef FLUTTER_RUST_OPTIMIZED
+    {
+      // Fat FFI: union + IntersectionOrEmpty in one Rust call
+      const DlRect clip_bounds = clip_shape_bounds();
+      const float clip_data[4] = {
+        static_cast<float>(clip_bounds.GetLeft()),
+        static_cast<float>(clip_bounds.GetTop()),
+        static_cast<float>(clip_bounds.GetRight()),
+        static_cast<float>(clip_bounds.GetBottom())
+      };
+      SkRect sk_child_bounds = SkRect::MakeEmpty();
+      PrerollChildren(context, &sk_child_bounds,
+                      /*post_op_type=*/2,  // POST_OP_CLIP_RECT
+                      clip_data);
+      child_paint_bounds = DlRect::MakeLTRB(
+          sk_child_bounds.fLeft, sk_child_bounds.fTop,
+          sk_child_bounds.fRight, sk_child_bounds.fBottom);
+      set_paint_bounds(child_paint_bounds);
+    }
+#else
     PrerollChildren(context, &child_paint_bounds);
     set_paint_bounds(
         child_paint_bounds.IntersectionOrEmpty(clip_shape_bounds()));
+#endif
 
     // If we use a SaveLayer then we can accept opacity on behalf
     // of our children and apply it in the saveLayer.
