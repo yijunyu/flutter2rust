@@ -53,15 +53,13 @@
 Memory safety vulnerabilities account for approximately 70\% of security bugs in large C++ codebases, driving industry adoption of Rust in Android, the Linux kernel, and Windows.
 However, migrating production C++ code to Rust frequently causes \emph{performance degradation} due to Foreign Function Interface (FFI) overhead, missed cross-language compiler optimizations, and naive translation patterns.
 Existing automated tools such as C2Rust handle only C, not C++, while formal program synthesis approaches do not scale to real-world codebases.
-We present a \emph{profiling-guided selective migration methodology} that addresses three key challenges: (1)~the semantic complexity of C++ features (templates, inheritance, RTTI) that lack direct Rust equivalents, (2)~the gap between formal semantics and production-scale code, and (3)~the FFI performance penalty that can negate microbenchmark gains.
-Our approach uses profiling to identify compute-bound hotspots, assesses migration feasibility via cache analysis, generates Rust implementations through AI-assisted translation, constructs microbenchmarks to validate gains before integration, and deploys cross-language Link-Time Optimization (LTO) to
-reduce
-FFI overheads.
-An Agentic AI assistant accelerates the iterative profiling--optimization cycle.
-We evaluate this methodology on the Flutter Engine ($\sim$1M~LOC C++), selectively migrating its rasterizer hotspots to Rust across 14 modules (107 symbols).
+We present a \emph{profiling-guided selective migration methodology} that addresses three key challenges: (1)~the semantic complexity of C++ features (such as templates, inheritance, RTTI) that lack direct Rust equivalents, (2)~the gap between formal semantics and production-scale code, and (3)~the FFI performance penalty that can negate microbenchmark gains.
+Our approach uses profiling to identify compute-bound hotspots, assesses migration feasibility via cache analysis, generates Rust implementations through AI-assisted translation, constructs microbenchmarks to validate gains before integration, and deploys cross-language Link-Time Optimization (LTO) to reduce FFI overheads.
+An agentic AI assistant is used to help human developers accelerate the iterative profiling--optimization--integration cycle.
+We evaluate this methodology on the Flutter Engine ($\sim$1M~LOC C++), selectively migrating its rasterizer hotspots to Rust across 17 modules (107 symbols).
 On x86\_64, the Rust-optimized engine achieves \textbf{12--27\% app-level performance improvements}.
 Microbenchmarks show 1.17--4.14$\times$ operation-level speedups on the migrated operations.
-Cross-compilation for aarch64 mobile platforms is validated with architecture-specific SIMD adaptation.
+Cross-compilation for aarch64 mobile platforms is also validated with architecture-specific SIMD adaptation.
 To our knowledge, this is the first systematic study of AI-assisted incremental C++-to-Rust migration with empirical performance validation on a production UI framework.
 \end{abstract}
 
@@ -121,14 +119,14 @@ FFI overheads, can achieve performance \emph{improvements} rather than degradati
 The key insight is that wholesale migration is unnecessary and often counterproductive: only compute-bound operations with sufficient CPU share benefit from Rust migration, while memory-bound operations may regress regardless of implementation language.
 
 This paper presents a profiling-guided selective migration methodology and evaluates it on the Flutter Engine~\cite{flutter2024engine}, a $\sim$1M~LOC C++ UI framework used in mobile and desktop applications.
-Our approach proceeds in five steps: (a)~profiling to identify CPU hotspots, (b)~constraint analysis to assess migration feasibility (compute-bound vs.\ memory-bound), (c)~AI-assisted Rust code generation and translation, (d)~microbenchmark construction to validate gains before integration, and (e)~cross-language LTO deployment to eliminate FFI overhead.
-An Agentic AI assistant built on top of Claude~\cite{anthropic2024claude} accelerates the iterative profiling--optimization cycle, handling C++ idioms that automated transpilers cannot.
+Our approach proceeds in five steps: (a)~profiling to identify CPU hotspots, (b)~constraint analysis to assess migration feasibility (compute-bound vs.\ memory-bound), (c)~AI-assisted Rust code generation and translation, (d)~microbenchmark construction to validate gains before integration, and (e)~cross-language LTO deployment to reduce FFI overheads.
+An agentic AI assistant built on top of Claude~\cite{anthropic2024claude} is used throughout of the iterative profiling--optimization--integration cycle to help human developers to accelerate the migration process, suggesting hotspots, assessing feasibility, handling C++ idioms that automated transpilers cannot, constructing microbenches, and optimizing compilation options.
 
 Our key contributions are:
 \begin{enumerate}[leftmargin=*]
-    \item A \textbf{profiling-guided selective migration methodology} for incremental C++-to-Rust migration of performance-critical code, with explicit criteria for candidate selection and rejection.
-    \item An \textbf{Agentic AI-assisted workflow} demonstrating how AI pair programming accelerates the iterative profiling--optimization cycle, including Rust code generation from C++ sources and the discovery of critical compiler hints (e.g., \texttt{\#[inline(always)]}).
-    \item \textbf{Cross-language LTO deployment} resolving FFI overhead across mismatched LLVM versions (Rust LLVM~21 vs.\ Clang LLVM~18), with a compatibility patch and LLVM version matching strategy.
+    \item \textbf{Profiling-guided selective migration methodology} for incremental C++-to-Rust migration of performance-critical code, with explicit criteria for candidate selection and rejection.
+    \item \textbf{Agentic AI-assisted workflow} demonstrating how AI-human pair programming accelerates the iterative profiling--optimization--integration cycle, including suggesting and validating hotspots for migration, Rust code generation from C++ sources, and the discovery of critical compiler hints (e.g., \texttt{\#[inline(always)]}).
+    \item \textbf{Cross-language LTO deployment} resolving FFI overheads across mismatched LLVM versions (e.g., Rust LLVM~21 vs.\ Clang LLVM~18), with a compatibility patch and LLVM version matching strategy.
     \item \textbf{Empirical evaluation} on the Flutter Engine showing 12--27\% app-level improvement on x86\_64, 1.17--4.14$\times$ microbenchmark speedups, and cross-compilation readiness for aarch64 mobile platforms.
 \end{enumerate}
 
@@ -149,22 +147,25 @@ Existing automated tools (C2Rust~\cite{emre2021c2rust}, CRustS~\cite{li2024crust
 Manual migration studies~\cite{zhu2022learning} report significant effort even for experienced developers.
 
 \begin{table}[t]
-    \caption{C++ features and their Rust equivalents. Features marked with $\dagger$ require non-trivial restructuring. The ``Migrated'' column shows how each feature was handled in our Flutter Engine migration (counts from 11,442~LOC of Rust across 17 modules).}
+    \caption{C++ features, Rust equivalents, and how each can be handled in our migration. Their occurrence counts are from 11,442~LOC (lines of code) across 17 modules.
+    %$\dagger$\,=\,non-trivial restructuring required.
+    }
     \label{tab:cpp-rust}
     \centering
     \small
-    \begin{tabular}{llllr}
+    \setlength{\tabcolsep}{3pt}
+    \begin{tabular}{llp{2.1cm}r}
         \toprule
-        \textbf{C++ Feature} & \textbf{Rust Equivalent} & \textbf{Challenge} & \textbf{Strategy} & \textbf{Count} \\
+        \textbf{C++ Feature} & \textbf{Rust Equiv.} & \textbf{Strategy} & \textbf{Counts} \\
         \midrule
-        Templates & Generics + traits & No specialization$^\dagger$ & Monomorphize & 9 \\
-        Virtual inherit. & Trait objects & No diamond$^\dagger$ & Static dispatch & 6 \\
-        Operator overload & \texttt{std::ops} traits & Diff.\ semantics & Explicit methods & 0 \\
-        RTTI / \texttt{dynamic\_cast} & \texttt{Any} + downcast & Limited$^\dagger$ & Compile-time types & 0 \\
-        Mutable lambdas & \texttt{FnMut} closures & Ownership$^\dagger$ & Procedural code & 0 \\
-        Exceptions & \texttt{Result<T,E>} & Control flow$^\dagger$ & Sentinel values & 0 \\
-        Raw pointers & References + lifetimes & Borrow checker & \texttt{unsafe} FFI & 281 \\
-        \texttt{shared\_ptr} & \texttt{Arc<T>} & Diff.\ semantics & \texttt{Box} + manual & 6 \\
+        Templates & Generics+traits & Monomorphize & 9 \\
+        Virtual inheritance & Trait objects & Static dispatch & 6 \\
+        Raw pointers & Refs+lifetimes & \texttt{unsafe} FFI & 281 \\
+        \texttt{shared\_ptr} & \texttt{Arc<T>} & \texttt{Box}+manual & 6 \\
+        Operator overloading & \texttt{std::ops} & Explicit methods & 0 \\
+        RTTI & \texttt{Any}+downcast & Compile-time types & 0 \\
+        Mutable lambdas & \texttt{FnMut} & Procedural code & 0 \\
+        Exceptions & \texttt{Result<T,E>} & Sentinel values & 0 \\
         \bottomrule
     \end{tabular}
 \end{table}
@@ -183,11 +184,12 @@ We measured this overhead empirically: a single FFI call adds approximately 10--
 For coarse-grained operations (e.g., base64 decoding of a 4\,KB buffer at $\sim$17\,$\mu$s), this overhead is negligible ($<$0.1\%).
 But for fine-grained operations (e.g., color blending at $\sim$5\,ns per item), FFI overhead \emph{doubles} the per-operation cost, making Rust appear 18$\times$ slower in microbenchmarks.
 
-Cross-language LTO~\cite{johnson2017thinlto,rust2024lto} resolves this by enabling the LLVM optimizer to see both C++ and Rust code simultaneously, inlining functions across the language boundary and optimizing register allocation, code layout, and constant propagation across FFI calls.
+Cross-language LTO~\cite{johnson2017thinlto,rust2024lto} can reduce FFI overheads by enabling the LLVM optimizer to see both C++ and Rust code simultaneously, inlining functions across the language boundary and optimizing register allocation, code layout, and constant propagation across FFI calls.
+On the other hand, cross-language LTO needs proper settings of compiler configurations and attributes for generated Rust code, which we address with AI assistance during our migration (see Sections \ref{sec:lto} and \ref{sec:rq3}).
 
 \subsection{Motivating Example: The Flutter Engine}\label{sec:bg-flutter}
 
-The Flutter Engine~\cite{flutter2024engine} is a $\sim$1M~LOC C++ framework that powers Flutter's rendering pipeline for mobile, desktop, and embedded platforms.
+Flutter~\cite{flutter2024engine} is a $\sim$1M~LOC cross-platform UI toolkit that powers UI rendering pipelines and encourages code reuse across mobile, desktop, and embedded platforms.
 Figure~\ref{fig:flutter-arch} shows its three-tiered architecture:
 
 \begin{figure}[t]
@@ -232,7 +234,7 @@ Figure~\ref{fig:flutter-arch} shows its three-tiered architecture:
         \node[loc, below=0pt of dl, text=red!60] {$\sim$15K};
         \node[migmod] at ([xshift=1.95cm, yshift=-0.5cm]engine.center) (flow) {\textsf{flow}};
         \node[loc, below=0pt of flow, text=red!60] {$\sim$10K};
-        \node[migmod] at ([xshift=3.1cm, yshift=-0.5cm]engine.center) (alloc) {\textsf{alloc}};
+        \node[migmod] at ([xshift=3.1cm, yshift=-0.5cm]engine.center) (alloc) {\textsf{fml(alloc)}};
         \node[loc, below=0pt of alloc, text=red!60] {$\sim$5K};
 
         % Layer 3: Platform-specific Embedders
@@ -252,16 +254,16 @@ Figure~\ref{fig:flutter-arch} shows its three-tiered architecture:
         \draw[arr] (engine) -- (embed);
 
         % Rust migration annotation
-        \node[draw, dashed, red!70, rounded corners=2pt, fit=(dl)(flow)(alloc), inner xsep=2pt, inner ysep=8pt, label={[font=\scriptsize\bfseries, text=red!70]below:Migrated to Rust ($\sim$4.5K LOC, $<$0.5\%)}] {};
+        \node[draw, dashed, red!70, rounded corners=2pt, fit=(dl)(flow)(alloc), inner xsep=2pt, inner ysep=8pt, label={[font=\scriptsize\bfseries, text=red!70]below:Migrated to Rust ($\sim$11K LOC, $\sim$1\%)}] {};
 
     \end{tikzpicture}
-    \caption{Three-tiered architecture of the Flutter Engine with approximate LOC distribution. Shaded red modules (\textsf{display\_list}, \textsf{flow}, \textsf{alloc}) are selectively migrated to Rust ($\sim$4.5K LOC); all other modules ($>$99.5\% of the codebase) remain in C++ or Dart. A benchmark exercises all three layers, but profiling identifies the rasterizer hotspots concentrated in the red modules.}
+    \caption{Three-tiered architecture of Flutter with approximate LOC distribution. Shaded red modules (\textsf{display\_list}, \textsf{flow}, \textsf{alloc}) are \emph{selectively} migrated to Rust ($\sim$11K LOC); all other modules ($\sim$99\% of the codebase) remain in C++ or Dart. A benchmark exercises all three layers, but profiling identifies the rasterizer hotspots concentrated in the red modules.}
     \label{fig:flutter-arch}
 \end{figure}
 
 \begin{enumerate}[leftmargin=*]
-    \item \textbf{Dart framework} ($\sim$400K LOC): Widgets, rendering, animation, and gesture handling, written in Dart. The \texttt{dart:ui} library bridges Dart to the C++ engine.
-    \item \textbf{Platform-independent C++ engine} ($\sim$600K LOC): The core rendering pipeline includes the Impeller rendering backend ($\sim$200K), Skia integration ($\sim$80K), Dart runtime ($\sim$50K), \texttt{dart:ui} implementation ($\sim$30K), shell infrastructure ($\sim$40K), and the foundation library fml ($\sim$20K). Of these, only \textsf{display\_list} (color blending, transforms, R-tree), \textsf{flow} (layer computation), and the frame allocator are identified migration targets.
+    \item \textbf{Dart framework} ($\sim$400K LOC): This is a top-level library written in Dart. Developers use it to build user interfaces, widgets, rendering, animation, gesture handling, etc. The \texttt{dart:ui} library bridges Dart to the Flutter engine written in C++.
+    \item \textbf{Platform-independent Flutter engine in C++} ($\sim$600K LOC): The core rendering pipeline includes the Impeller rendering backend ($\sim$200K), Skia integration ($\sim$80K), Dart runtime ($\sim$50K), \texttt{dart:ui} implementation ($\sim$30K), shell infrastructure ($\sim$40K), and the foundation library fml ($\sim$20K). Of these, only \textsf{display\_list} (color blending, transforms, R-tree), \textsf{flow} (layer computation), and the frame allocator are identified migration targets.
     \item \textbf{Platform-specific embedders} ($\sim$60K LOC): OS-specific code for Android, Linux, Darwin (iOS/macOS), and Windows, handling windowing, input, and app lifecycle.
 \end{enumerate}
 
@@ -272,7 +274,9 @@ Our migration targets only a small number of hotspot functions within the engine
 Table~\ref{tab:profiling} shows the CPU hotspot distribution from profiling, with each function mapped to its architectural module.
 
 \begin{table}[t]
-    \caption{CPU profiling hotspots in the Flutter Engine during scroll benchmarks (Linux \texttt{perf record -g}, 30\,s capture). Module names correspond to Figure~\ref{fig:flutter-arch}.}
+    \caption{CPU profiling hotspots in the Flutter Engine during scroll benchmarks (Linux \texttt{perf record -g}, 30\,s capture). 
+    %Module names correspond to Figure~\ref{fig:flutter-arch}.
+    }
     \label{tab:profiling}
     \centering
     \small
@@ -293,7 +297,7 @@ Table~\ref{tab:profiling} shows the CPU hotspot distribution from profiling, wit
 \end{table}
 
 Memory allocation in the \textsf{fml} layer dominates ($\sim$7\% CPU), followed by system library overhead and rendering operations in \textsf{display\_list}.
-Our migration targets compute-bound operations in \textsf{display\_list} (color blending, matrix transforms) and allocation-heavy paths in \textsf{fml} (frame arena), while memory-bound operations (rectangle unions in \textsf{display\_list}) and system library calls are excluded.
+Our migration targets compute-bound operations in \textsf{display\_list} (color blending, matrix transforms) and allocation-heavy paths in \textsf{fml} (frame arena), while memory-bound operations (rectangle unions in \textsf{display\_list}) and system library calls are excluded. Although the fonts and PNG processing methods in shell are also close to 1\%, we do not migrate them because they rely largely on the native library computations in the code.
 
 The rendering pipeline is CPU-bound, not GPU-bound: the rasterizer converts the display list into drawing commands on the CPU, making it amenable to Rust optimization without GPU API changes.
 As the rasterizer's hot loop structure iterates over thousands of layers, transforms, and color operations per frame, it provides ample opportunities for Rust's zero-cost abstractions and LLVM's auto-vectorization to outperform the existing C++ implementation.
@@ -309,49 +313,43 @@ As the rasterizer's hot loop structure iterates over thousands of layers, transf
     \centering
     \small
     \begin{tikzpicture}[
-        node distance=6pt and 0pt,
-        phase/.style={draw, rounded corners, minimum width=5.2cm, minimum height=0.6cm,
-                fill=gray!10, font=\small\bfseries},
-        data/.style={font=\scriptsize\itshape, text=black!70},
-        arr/.style={-{Stealth[length=4pt]}, thick},
+        node distance=5pt and 0pt,
+        phase/.style={draw, rounded corners, minimum width=\columnwidth-30pt, minimum height=0.55cm,
+                fill=gray!10, font=\scriptsize\bfseries, text width=\columnwidth-42pt, align=center},
+        arr/.style={-{Stealth[length=3pt]}, thick},
         ]
         % Phase a
-        \node[phase] (profile) {(a) Profiling \& Hotspot Identification};
-        \node[data, right=2pt of profile.east, anchor=west] {\texttt{perf}, Cachegrind};
+        \node[phase] (profile) {(a) Profiling \& Hotspot Identification \hfill {\normalfont\itshape\texttt{perf}, Cachegrind}};
 
         % Phase b
-        \node[phase, below=10pt of profile] (assess) {(b) Feasibility Assessment};
-        \node[data, right=2pt of assess.east, anchor=west] {compute- vs.\ memory-bound};
+        \node[phase, below=7pt of profile] (assess) {(b) Feasibility Assessment \hfill {\normalfont\itshape compute/memory-bound}};
         \draw[arr] (profile) -- (assess);
 
-        % Phase c - NEW: Code Generation
-        \node[phase, below=10pt of assess, fill=blue!8] (codegen) {(c) AI-Assisted Code Generation};
-        \node[data, right=2pt of codegen.east, anchor=west] {C++$\to$Rust translation};
+        % Phase c - Code Generation
+        \node[phase, below=7pt of assess, fill=blue!8] (codegen) {(c) AI-Assisted Code Generation \hfill {\normalfont\itshape C++$\to$Rust}};
         \draw[arr] (assess) -- (codegen);
 
         % Phase d
-        \node[phase, below=10pt of codegen] (bench) {(d) Microbench Validation};
-        \node[data, right=2pt of bench.east, anchor=west] {C++ vs.\ Rust isolated};
+        \node[phase, below=7pt of codegen] (bench) {(d) Microbenchmark Validation \hfill {\normalfont\itshape C++ vs.\ Rust}};
         \draw[arr] (codegen) -- (bench);
 
         % Phase e
-        \node[phase, below=10pt of bench] (lto) {(e) Cross-Lang.\ LTO Deployment};
-        \node[data, right=2pt of lto.east, anchor=west] {LLVM matching, CXX bridge};
+        \node[phase, below=7pt of bench] (lto) {(e) Cross-Language LTO Deployment \hfill {\normalfont\itshape LLVM, CXX}};
         \draw[arr] (bench) -- (lto);
 
         % Output
-        \node[phase, below=10pt of lto, fill=white] (validate) {App-Level Validation};
-        \node[data, right=2pt of validate.east, anchor=west] {frame timing, P90/P99};
+        \node[phase, below=7pt of lto, fill=white] (validate) {App-Level Validation \hfill {\normalfont\itshape frame timing, P90/P99}};
         \draw[arr] (lto) -- (validate);
 
         % Feedback
-        \draw[arr, dashed, gray] (validate.west) -- +(-1.0,0) |- node[data, pos=0.25, left, text=black!50] {iterate} (profile.west);
+        \draw[arr, dashed, gray] (validate.west) -- +(-0.3,0) |- node[font=\scriptsize\itshape, pos=0.25, left, text=black!50] {iterate} (profile.west);
 
         % AI annotation
-        \node[draw, dashed, gray, rounded corners, fit=(profile)(assess)(codegen)(bench)(lto), inner sep=4pt, label={[font=\scriptsize\itshape, text=gray]left:AI-assisted}] {};
+        \node[draw, dashed, gray, rounded corners, fit=(profile)(assess)(codegen)(bench)(lto), inner xsep=3pt, inner ysep=3pt] (aibox) {};
+        \node[font=\scriptsize\itshape, text=gray, anchor=south east] at (aibox.south east) {AI-assisted};
 
     \end{tikzpicture}
-    \caption{Profiling-guided selective migration pipeline. Step~(c) generates Rust implementations from C++ sources via AI-assisted translation. Dashed box indicates steps where Agentic AI accelerates the workflow. The dashed arrow represents the iterative feedback loop: microbenchmark regressions or app-level failures feed back to earlier steps.}
+    \caption{Profiling-guided selective migration pipeline. Dashed box: AI-assisted steps. Dashed arrow: iterative feedback loop with human developers making the final decisions.}
     \label{fig:pipeline}
 \end{figure}
 
@@ -373,7 +371,7 @@ For the Flutter Engine, we use its standard scrolling benchmark \texttt{complex\
 Table~\ref{tab:profiling} shows the resulting hotspot distribution.
 
 \paragraph{Selection criteria.}
-A function is chosen as a migration candidate if it: (1)~consumes about 1\% of CPU time or more, (2)~is compute-bound (L1 cache miss rate $<$1\%), (3)~has a Rust equivalent that can be implemented without \texttt{unsafe} code (or with minimal, auditable \texttt{unsafe}), and (4)~can be isolated for microbenchmarking.
+A function is chosen as a migration candidate if it: (1)~consumes about 1\% of CPU time or more, and (2)~is compute-bound (L1 cache miss rate $<$1\%), (3)~has a Rust equivalent that can be implemented without \texttt{unsafe} code (or with minimal, auditable \texttt{unsafe}), and (4)~can be isolated for microbenchmarking.
 
 \paragraph{AI role in profiling.}
 The AI assistant analyzes raw \texttt{perf} output (typically thousands of lines of call-graph data), identifies the top hotspot functions, maps them to engine modules, and classifies each as compute-bound or memory-bound using Cachegrind statistics.
@@ -402,7 +400,6 @@ Table~\ref{tab:feasibility} summarizes the assessment for all candidates conside
         Base64 decode & 0.3\% & Compute-bound & Proceed \\
         Base64 encode & 0.4\% & Compute-bound & Proceed \\
         TransformClipBounds & 0.6\% & Compute-bound & Proceed \\
-        Frame arena alloc & N/A & CPU hotspot & Proceed \\
         \midrule
         Rect intersection & 8.2\% & Memory-bound & Reject \\
         Rect union & 10.7\% & Memory-bound & Reject \\
@@ -412,7 +409,7 @@ Table~\ref{tab:feasibility} summarizes the assessment for all candidates conside
 
 The rectangle union operation's working set (48\,KB for 3$\times$1000 rectangles at 16~bytes each) exceeds the 32\,KB L1 data cache, causing cache thrashing independent of the implementation language.
 Rust's identical struct layout (\texttt{Rect}: 4$\times$\texttt{f32} = 16~bytes) cannot overcome this fundamental memory bandwidth limitation.
-The frame arena allocator is classified separately: its bottleneck is not cache behavior but the overhead of the system allocator (\texttt{\_int\_malloc} synchronization, free-list management), which can be eliminated by a Rust bump allocator.
+The bottleneck of frame arena allocator is not cache behavior but the overhead of the system allocator (\texttt{\_int\_malloc} synchronization, free-list management), which can be eliminated by a Rust bump allocator.
 
 \paragraph{Amdahl's Law estimation.}
 If a hotspot consumes $X$\% of total execution time and Rust achieves speedup~$S$, the maximum app-level improvement is bounded by:
@@ -448,8 +445,9 @@ The hotspot functions operate on simple data-oriented types (arrays of \texttt{S
 When C++ idioms do appear in the surrounding code, the AI applies the following strategies:
 \begin{itemize}[leftmargin=*]
     \item \textbf{Templates $\rightarrow$ monomorphization}: C++ templates at call sites are handled by generating concrete Rust functions for each instantiated type, rather than translating the template itself.
+    \item \textbf{Virtual inheritance $\rightarrow$ static dispatch}: The 6 virtual-dispatch sites are replaced with static dispatch, since the concrete types are known at each call site within the hotspot functions.
     \item \textbf{Raw pointers $\rightarrow$ \texttt{unsafe} FFI}: All 281 raw pointer uses in the Rust code occur at the FFI boundary, where \texttt{unsafe} is inherent and auditable. Inside the Rust implementation, safe references and slices are used.
-    \item \textbf{Exceptions $\rightarrow$ sentinel values}: Since C++ exceptions cannot propagate across FFI, the AI generates functions that return boolean success indicators or null pointers on failure, with the C++ caller handling error recovery.
+    \item \textbf{\texttt{shared\_ptr} $\rightarrow$ \texttt{Box}+manual}: The 6 shared-pointer instances are converted to owned \texttt{Box<T>} allocations with explicit lifetime management, avoiding the overhead of reference counting in performance-critical paths.
 \end{itemize}
 
 \paragraph{Iterative refinement.}
@@ -458,7 +456,7 @@ The AI iteratively refines implementations based on compilation feedback, test r
 For example, the color blending function went through three iterations: (1)~initial translation (correct but 2.3$\times$ slower than C++), (2)~AI analysis of profiling data identifying function call overhead as the bottleneck, (3)~addition of \texttt{\#[inline(always)]} yielding a 1.17$\times$ speedup (see Section~\ref{sec:microbench}).
 
 \paragraph{Scale of generated code.}
-Table~\ref{tab:codegen-stats} summarizes the code generation output.
+Table~\ref{tab:codegen-stats} summarizes certain statistic metrics of the code generation outputs.
 
 \begin{table}[t]
     \caption{AI-assisted code generation statistics. The Rust code includes FFI wrappers, core implementations, and unit tests across 17 modules.}
@@ -467,7 +465,7 @@ Table~\ref{tab:codegen-stats} summarizes the code generation output.
     \small
     \begin{tabular}{lr}
         \toprule
-        \textbf{Metric} & \textbf{Value} \\
+        \textbf{Metric} & \textbf{Counts} \\
         \midrule
         Rust modules generated & 17 \\
         Total Rust LOC & 11,442 \\
@@ -487,29 +485,30 @@ Table~\ref{tab:codegen-stats} summarizes the code generation output.
 Before integrating the migrated Rust code into the full engine, we build isolated C++ vs.\ Rust microbenchmarks for each candidate operation.
 The benchmarks are implemented using Criterion~\cite{criterion} for Rust and Google Benchmark for C++, with matched workloads (identical input sizes, data distributions, and iteration counts) to ensure fair comparison.
 This validates that the Rust implementation is faster in isolation, independent of FFI overheads.
-The benchmark source code is available in the project repository.\footnote{\url{https://github.com/user/flutter2rust} [anonymized for review]}
+The benchmark source code is available in the project repository.\footnote{[anonymized for review]}
 
 \begin{table}[t]
     \caption{Microbenchmark results and migration decisions. Speedup is Rust/C++ throughput ratio. All candidates are first classified by cache analysis (step~b), then validated by microbenchmark (step~d). Operations that pass both steps are integrated.}
     \label{tab:microbench}
     \centering
     \small
-    \begin{tabular}{lrrrll}
+    \setlength{\tabcolsep}{3pt}
+    \begin{tabular}{lrrrl}
         \toprule
-        \textbf{Operation} & \textbf{C++} & \textbf{Rust} & \textbf{Speedup} & \textbf{Bound} & \textbf{Decision} \\
+        \textbf{Operation} & \textbf{C++} & \textbf{Rust} & \textbf{Speedup} & \textbf{Decision} \\
         \midrule
-        Color blend (1K) & 184M/s & 213M/s & 1.17$\times$ & Compute & Selected \\
-        Matrix xform (1K) & 348M/s & 533M/s & 1.53$\times$ & Compute & Selected \\
-        Matrix xform (10K) & 342M/s & 534M/s & 1.56$\times$ & Compute & Selected \\
-        Base64 dec (16KB) & 62.8\,$\mu$s & 15.2\,$\mu$s & 4.14$\times$ & Compute & Selected \\
-        Base64 enc (16KB) & 16.0\,$\mu$s & 13.9\,$\mu$s & 1.15$\times$ & Compute & Selected \\
-        TransformClipBnds & --- & --- & 1.28$\times$ & Compute & Selected \\
-        Frame arena alloc & --- & --- & 457$\times$ & Alloc & Selected \\
+        Color blend (1K) & 184M/s & 213M/s & 1.17$\times$ & Selected \\
+        Matrix xform (1K) & 348M/s & 533M/s & 1.53$\times$ & Selected \\
+        Matrix xform (10K) & 342M/s & 534M/s & 1.56$\times$ & Selected \\
+        Base64 dec (16KB) & 62.8$\mu$s & 15.2$\mu$s & 4.14$\times$ & Selected \\
+        Base64 enc (16KB) & 16.0$\mu$s & 13.9$\mu$s & 1.15$\times$ & Selected \\
+        TransformClipBnds & --- & --- & 1.28$\times$ & Selected \\
+        Frame arena alloc & --- & --- & 457$\times$ & Selected \\
         \midrule
-        Rect intersection & --- & --- & 0.94$\times$ & Memory & Rejected \\
-        Rect union (1K) & 396M/s & 214M/s & 0.54$\times$\,\dag & Memory & Rejected \\
+        Rect intersection & --- & --- & 0.94$\times$ & Rejected$^*$ \\
+        Rect union (1K) & 396M/s & 214M/s & 0.54$\times$ & Rejected$^*$ \\
         \bottomrule
-        \multicolumn{6}{l}{\scriptsize \dag\,Memory-bound: 10.7\% L1 cache miss rate, 21.9\% write miss rate.}
+        \multicolumn{5}{l}{\scriptsize $^*$Memory-bound (10.7\% L1 miss rate).}
     \end{tabular}
 \end{table}
 
@@ -556,6 +555,33 @@ Cross-language LTO enables the LLVM optimizer to see both C++ and Rust object co
 \paragraph{CXX bridge for zero-copy FFI.}
 We use the CXX crate~\cite{tolnay2024cxx} to define type-safe FFI bindings without serialization.
 Shared types (\texttt{SkRect}, \texttt{SkMatrix}, \texttt{DlColor}) are represented as \texttt{\#[repr(C)]} Rust structs with identical memory layout to their C++ counterparts.
+\begin{figure}[t]
+\begin{lstlisting}[caption={CXX bridge definition for the matrix transform FFI. The \texttt{\#[repr(C)]} attribute ensures identical memory layout to the C++ \texttt{SkRect} and \texttt{SkMatrix} structs, enabling zero-copy parameter passing.},label={lst:cxx}]
+// Rust side: zero-copy FFI types
+#[repr(C)]
+pub struct SkRect {
+    pub left: f32, pub top: f32,
+    pub right: f32, pub bottom: f32,
+}
+
+#[repr(C)]
+pub struct SkMatrix {
+    pub mat: [f32; 9], // 3x3 row-major
+}
+
+#[no_mangle]
+pub extern "C" fn flutter_rust_transform_
+    rect_corners(
+    matrix: *const SkMatrix,
+    rect: *const SkRect,
+    out: *mut [f32; 8], // 4 corners x 2
+) { /* SIMD-optimized transform */ }
+\end{lstlisting}
+\end{figure}
+
+Listing~\ref{lst:cxx} shows the CXX bridge definition for the matrix transform operation.
+The \texttt{\#[repr(C)]} attribute ensures that Rust structs have identical memory layout to their C++ counterparts (\texttt{SkRect}: 16 bytes, \texttt{SkMatrix}: 36 bytes), enabling zero-copy parameter passing across the FFI boundary.
+This design avoids the serialization/deserialization overhead that plagues higher-level interop mechanisms such as Protocol Buffers or JSON.
 
 \paragraph{LLVM version matching.}
 Cross-language LTO requires that both the Rust compiler and the C++ compiler use compatible LLVM versions.
@@ -595,6 +621,16 @@ The final engine binary is linked with \texttt{lld}, producing a 56\,MB shared l
 The AI assistant configured the complex cross-language LTO build system, including: Cargo.toml profiles for bitcode emission, CXX bridge definitions for 75 \texttt{\#[repr(C)]} types, linker flag configuration for \texttt{lld}, and LLVM version compatibility resolution.
 When the initial build failed due to LLVM version mismatch (Rust LLVM~21 vs.\ Clang LLVM~18 on the aarch64 target), the AI identified the root cause from linker error messages and proposed pinning to Rust nightly-2024-07-01 (LLVM~18.1.7) to match the target toolchain.
 
+\subsection{Iterative Human-In-the-Loop}
+
+The human developer validates all AI outputs: reviewing generated
+code, confirming profiling interpretations, and making architectural
+decisions. The AI does not operate autonomously; it is an interactive
+assistant within our disciplined migration approach.
+%
+We also perform app-level validation by executing Flutter's scrolling benchmark again to measure the correctness and performance of the migrated engine. 
+%
+Any compilation error or performance degradation are fed back to the human developer and AI assistant to refine their migration.
 
 %% ============================================================
 \section{Evaluation}\label{sec:eval}
@@ -661,7 +697,7 @@ Frame timelines are collected via Flutter's built-in performance tracing.
         \midrule
         Total frame time & 4.752\,ms & 4.164\,ms & +12.4\% \\
         Avg frame build & 0.648\,ms & 0.564\,ms & +13.0\% \\
-        Avg rasterizer & 4.052\,ms & 3.422\,ms & +26.6\% \\
+        Avg rasterizer & 4.052\,ms & 3.422\,ms & +15.5\% \\
         P90 rasterizer & 5.201\,ms & 3.770\,ms & +27.5\% \\
         P99 rasterizer & 7.720\,ms & 6.276\,ms & +18.7\% \\
         P99 frame build & 3.667\,ms & 2.509\,ms & +31.6\% \\
@@ -677,7 +713,7 @@ Table~\ref{tab:app-results} presents the main results.
 The Rust-optimized engine with cross-language LTO achieves improvements across all frame time metrics against the B1 baseline:
 \begin{itemize}[leftmargin=*]
     \item {12.4\% faster total frame time} (4.752\,ms $\rightarrow$ 4.164\,ms).
-    \item {26.6\% faster average rasterizer time} (4.052\,ms $\rightarrow$ 3.422\,ms).
+    \item {15.5\% faster average rasterizer time} (4.052\,ms $\rightarrow$ 3.422\,ms).
     \item {27.5\% better P90 rasterizer latency} (5.201\,ms $\rightarrow$ 3.770\,ms).
     \item {31.6\% better P99 frame build time} (3.667\,ms $\rightarrow$ 2.509\,ms), the largest improvement, indicating reduced tail latency.
 \end{itemize}
@@ -697,7 +733,7 @@ The improvements exceed Amdahl's Law predictions (see Section~\ref{sec:constrain
 
 Table~\ref{tab:microbench} (Section~\ref{sec:microbench}) shows which operations were selected and which were rejected by our profiling-guided approach, along with microbenchmark results that validate each decision.
 
-The frame arena allocator deserves special mention: replacing \texttt{\_int\_malloc} calls (5.03\% CPU) with a Rust bump allocator~\cite{esfahani2016ci} achieved a 457$\times$ speedup by eliminating system allocator overhead (thread-safety synchronization, free-list management, fragmentation) in favor of simple pointer increments with per-frame resets.
+The allocator deserves special mention: replacing \texttt{\_int\_malloc} calls (5.03\% CPU) with a Rust bump allocator~\cite{esfahani2016ci} achieved a 457$\times$ speedup by eliminating system allocator overhead (thread-safety synchronization, free-list management, fragmentation) in favor of simple pointer increments with per-frame resets.
 
 Without the constraint analysis step, a developer might reasonably attempt to migrate all rendering operations, including rectangle unions.
 The resulting mixed binary would show regressions on rectangle-heavy workloads, potentially offsetting gains from compute-bound operations.
@@ -726,8 +762,9 @@ In contrast, migrating the whole Flutter Engine ($\sim$1M~LOC) to Rust was still
 \end{table}
 
 Table~\ref{tab:lto-impact} compares the configurations of B2 (Rust without LTO) and B3 (Rust with LTO).
-Without LTO, the Rust engine is 2.2\% \emph{slower} on average frame build time due to FFI overhead, despite individual Rust functions being faster.
-With LTO, the same code becomes 13\% faster.
+Without LTO, the Rust engine is 2.2\% \emph{slower} on average frame build time due to FFI overhead.
+%, despite individual Rust functions being faster.
+With LTO, the same code becomes 14\% to 31\% faster.
 
 The LTO gains come from four sources:
 \begin{enumerate}[leftmargin=*]
@@ -739,33 +776,6 @@ The LTO gains come from four sources:
 
 The resulting binary integrates 107 Rust symbols in a 56\,MB shared library (vs.\ 47\,MB for the C++-only baseline).
 
-\begin{figure}[t]
-\begin{lstlisting}[caption={CXX bridge definition for the matrix transform FFI. The \texttt{\#[repr(C)]} attribute ensures identical memory layout to the C++ \texttt{SkRect} and \texttt{SkMatrix} structs, enabling zero-copy parameter passing.},label={lst:cxx}]
-// Rust side: zero-copy FFI types
-#[repr(C)]
-pub struct SkRect {
-    pub left: f32, pub top: f32,
-    pub right: f32, pub bottom: f32,
-}
-
-#[repr(C)]
-pub struct SkMatrix {
-    pub mat: [f32; 9], // 3x3 row-major
-}
-
-#[no_mangle]
-pub extern "C" fn flutter_rust_transform_
-    rect_corners(
-    matrix: *const SkMatrix,
-    rect: *const SkRect,
-    out: *mut [f32; 8], // 4 corners x 2
-) { /* SIMD-optimized transform */ }
-\end{lstlisting}
-\end{figure}
-
-Listing~\ref{lst:cxx} shows the CXX bridge definition for the matrix transform operation.
-The \texttt{\#[repr(C)]} attribute ensures that Rust structs have identical memory layout to their C++ counterparts (\texttt{SkRect}: 16 bytes, \texttt{SkMatrix}: 36 bytes), enabling zero-copy parameter passing across the FFI boundary.
-This design avoids the serialization/deserialization overhead that plagues higher-level interop mechanisms such as Protocol Buffers or JSON.
 
 \finding{Cross-language LTO is essential for fine-grained selective migration. Without it, FFI overhead (10--14\,ns per call) negates microbenchmark gains on operations costing 5--15\,ns. With LTO, the optimizer eliminates FFI overhead and produces compound optimizations that exceed the sum of individual function speedups.}
 
@@ -802,13 +812,8 @@ Key adaptations include:
     \item \textbf{Build artifact validation}: The static library compiles successfully with the correct target architecture.
 \end{itemize}
 
-The cross-compilation validates a key design decision: by trusting LLVM's auto-vectorization rather than writing explicit SIMD intrinsics specific to each platform, the same Rust source code produces architecture-optimal binaries for both x86\_64 (AVX2/SSE4.2) and aarch64 (NEON).
-Had we used explicit SSE4.2 intrinsics, the code would have required a separate NEON implementation, doubling the maintenance burden.
-The auto-vectorization approach produces 534M items/s on x86\_64; we expect comparable or better throughput on NEON due to the Cortex-A76's wide SIMD pipelines.
-
-The LLVM version matching challenge is more acute on aarch64: the platform SDK ships Clang~15.0.4 (LLVM~15), while the closest Rust nightly with LLVM~15 is no longer available.
-We use Rust nightly-2024-07-01 (LLVM~18.1.8) as a pragmatic compromise; the LLVM bitcode format is forward-compatible for basic optimizations, though full cross-language LTO requires exact version matching.
-On-device benchmarking on ARM64 mobile hardware awaits device availability.
+This validates a key design decision: by trusting LLVM's auto-vectorization rather than writing platform-specific SIMD intrinsics, the same Rust source produces architecture-optimal binaries for both x86\_64 (AVX2/SSE4.2) and aarch64 (NEON) without code changes.
+The LLVM version matching challenge is more acute on aarch64: the platform SDK ships Clang~15.0.4, while we use Rust nightly-2024-07-01 (LLVM~18.1.8) as a pragmatic compromise.
 
 \finding{The selective migration methodology and cross-language LTO approach port to aarch64 with architecture-specific SIMD adaptation (AVX2$\rightarrow$NEON). The same Rust source code compiles for both targets via auto-vectorization, requiring no architecture-specific code changes.}
 
@@ -818,7 +823,7 @@ The Agentic AI assistant contributed to the migration workflow across all five p
 Table~\ref{tab:ai-effort} summarizes the development effort and AI usage.
 
 \begin{table}[t]
-    \caption{AI-assisted migration effort. Token counts reflect Claude Code session logs over the 6-week development period. Man-hours are estimated from git commit timestamps and session durations.}
+    \caption{AI-assisted migration effort. Token counts reflect Claude Code session logs over the 6-week development period [anonymized for review]. Man-hours are estimated from git commit timestamps and session durations.}
     \label{tab:ai-effort}
     \centering
     \small
@@ -842,29 +847,16 @@ Table~\ref{tab:ai-effort} summarizes the development effort and AI usage.
     \end{tabular}
 \end{table}
 
-The AI's concrete contributions, organized by pipeline step, include:
+The AI contributed across all pipeline steps: analyzing \texttt{perf} output and flagging the \texttt{\_int\_malloc} bottleneck (step~a); running Cachegrind and estimating Amdahl's Law bounds (step~b); translating C++ to idiomatic Rust with 180 unit tests (step~c); generating benchmarks and discovering the \texttt{\#[inline(always)]} optimization (step~d); and configuring cross-language LTO with LLVM version matching (step~e).
+The 46,231 messages across 17 build iterations reflect a highly interactive process covering code generation, error diagnosis, and build system configuration.
+The human developer remained essential for architectural decisions, validation, and deployment.
 
-\begin{itemize}[leftmargin=*]
-    \item \textbf{Step (a) -- Profiling}: Analyzed raw \texttt{perf} output, identified hotspot functions, and flagged the \texttt{\_int\_malloc} bottleneck (5\% CPU) as a migration candidate.
-    \item \textbf{Step (b) -- Feasibility}: Ran Cachegrind, interpreted cache statistics, and estimated Amdahl's Law bounds for each candidate.
-    \item \textbf{Step (c) -- Code generation}: Translated C++ hotspots to idiomatic Rust (11,442~LOC across 17 modules), generated 180 unit tests, and iteratively fixed compilation errors.
-    The AI handled C++ idiom translation by monomorphizing templates, replacing exceptions with sentinel values, and designing \texttt{\#[repr(C)]} FFI types.
-    \item \textbf{Step (d) -- Microbenchmark}: Generated Criterion benchmarks, analyzed profiling data to discover the \texttt{\#[inline(always)]} optimization (2.69$\times$ improvement), and identified the explicit SIMD regression (2.2$\times$ slower).
-    \item \textbf{Step (e) -- LTO deployment}: Configured cross-language LTO, resolved LLVM version mismatches, and designed the CXX bridge for 75 \texttt{\#[repr(C)]} types.
-\end{itemize}
-
-The high volume of AI cache-read tokens ($\sim$1.0B) reflects the iterative nature of the workflow: the AI repeatedly re-read large C++ source files and profiling outputs across 17 build iterations, with context preserved across sessions.
-The 46,231 messages exchanged indicate a highly interactive process---on average, $\sim$2,700 messages per build iteration---covering code generation, error diagnosis, benchmark analysis, and build system configuration.
-
-We emphasize that the human developer remained essential for: (1)~architectural decisions (which modules to target, FFI boundary placement), (2)~validation (confirming profiling interpretations, reviewing generated code), and (3)~deployment (build system integration, platform-specific adaptations).
-The AI does not operate autonomously; it is an interactive assistant within the disciplined five-step methodology.
-
-\finding{Agentic AI is effective as a migration accelerator within a disciplined methodology. Over 6 weeks and 16 sessions, the AI generated 11,442 LOC of Rust with 180 tests, consuming $\sim$1.1M output tokens. The AI's primary value is in (1) rapidly exploring the optimization space (generating and testing hypotheses), (2) handling C++ idioms that automated transpilers cannot, and (3) iteratively refining implementations based on profiling feedback. The human developer remains essential for architectural decisions and validation.}
+\finding{Agentic AI accelerates selective migration: over 6 weeks, the AI generated 11,442 LOC of Rust with 180 tests across 17 build iterations. Its primary value is in rapidly exploring the optimization space and handling C++ idioms that automated transpilers cannot. The human developer remains essential for architectural decisions and validation.}
 
 \subsection{Summary: Migration Scope vs.\ Impact}\label{sec:scope}
 
 \begin{table}[t]
-    \caption{Migration cost-benefit summary. Less than 1\% of the codebase was migrated, yet app-level gains of 12--27\% were achieved, along with memory safety guarantees for the migrated rendering-critical code.}
+    \caption{Migration cost-benefit summary. Less than 1\% of the Flutter codebase was migrated, yet app-level gains of 12--27\% were achieved, along with memory safety guarantees for the migrated rendering-critical code.}
     \label{tab:scope}
     \centering
     \small
@@ -872,15 +864,19 @@ The AI does not operate autonomously; it is an interactive assistant within the 
         \toprule
         \textbf{Metric} & \textbf{Value} \\
         \midrule
-        Flutter Engine total LOC (C++) & $\sim$1,000,000 \\
+        Flutter total LOC  & $\sim$1,000,000 \\
         Rust modules migrated & 17 \\
         Rust symbols integrated & 107 \\
         Rust LOC (incl.\ tests) & 11,442 \\
         Migration fraction (LOC) & $<$1.2\% \\
         \midrule
+        \textbf{Benefits} &  \\
+        \midrule
         App-level improvement & 12--27\% \\
         Microbenchmark speedups & 1.15--4.14$\times$ \\
         Memory-safe rendering code & 107 functions \\
+        \midrule
+        \textbf{Costs} &  \\
         \midrule
         Development effort & $\sim$120 person-hours \\
         AI sessions / messages & 16 / 46,231 \\
@@ -889,51 +885,32 @@ The AI does not operate autonomously; it is an interactive assistant within the 
     \end{tabular}
 \end{table}
 
-Table~\ref{tab:scope} summarizes the cost-benefit ratio of our selective migration.
-By migrating approximately 1\% of the Flutter Engine's codebase (11,442 lines of Rust across 17 modules), we achieved 12--27\% app-level performance improvements on the critical rendering path.
-Equally important, the 107 migrated functions for color blending, matrix transforms, memory allocation, and encoding now carry Rust's compile-time memory safety guarantees, eliminating the possibility of use-after-free, buffer overflow, and data race vulnerabilities in this performance-critical code.
-
-This asymmetry---{minimal code changes yielding disproportionate performance and safety gains}---is the central finding of our evaluation.
-It demonstrates that full migration is not required to realize both the performance and safety benefits of Rust: a disciplined, profiling-guided approach can achieve substantial improvements by targeting the small fraction of code that dominates execution time.
-The estimated development cost of $\sim$120 person-hours over 6~weeks, accelerated by AI assistance, is modest relative to the performance and safety gains achieved, and dramatically less than a full migration of the $\sim$1M~LOC codebase would require.
+Table~\ref{tab:scope} summarizes the cost-benefit ratio.
+By migrating $\sim$1\% of the codebase (11,442 LOC, 17 modules) in $\sim$120 person-hours, we achieved 12--27\% app-level improvements and Rust's memory safety guarantees for 107 rendering-critical functions.
+This asymmetry---minimal changes yielding disproportionate gains---demonstrates that profiling-guided selective migration is a practical alternative to full rewrites.
 
 %% ============================================================
 \section{Discussion}\label{sec:discussion}
 %% ============================================================
 
-\paragraph{Generalizability.}
-Our methodology applies in principle to any C++ codebase where profiling reveals compute-bound hotspots.
-The key requirements are that the hotspot operations can be isolated behind an FFI boundary and that cross-language LTO is deployable (requires LLVM-based toolchains for both languages).
-Potential targets include graphics engines (Skia, Cairo), media codecs (FFmpeg, libvpx), cryptographic libraries (OpenSSL), game engines, and scientific computing kernels.
-However, we emphasize that our empirical results are demonstrated on a single codebase (Flutter Engine) with a specific hotspot profile (CPU-bound rasterizer).
-Different codebases may exhibit different bottleneck characteristics: I/O-bound servers, memory-bound data structures, or template-heavy code may respond differently to selective migration.
-\textbf{Validating our approach on additional C++ codebases is the most important direction for future work.}
-
-\paragraph{When selective migration works.}
-Selective migration is most effective when: (1)~a small number of operations consume a disproportionate share of CPU time, (2)~those operations are compute-bound rather than memory-bound, and (3)~cross-language LTO is available to eliminate FFI overhead.
-Our results suggest that the compound optimization effects of LTO can amplify individual function speedups beyond Amdahl's Law predictions.
-
-\paragraph{When it does not work.}
-Selective migration is inappropriate when: (1)~the codebase is predominantly memory-bound (rectangle operations showed regressions regardless of Rust optimization), (2)~heavy C++ template metaprogramming makes FFI boundary definition impractical, or (3)~LLVM version matching is not feasible (non-LLVM compilers such as MSVC or GCC cannot participate in cross-language LTO with Rust).
+\paragraph{Generalizability and applicability.}
+Our methodology applies to any C++ codebase where profiling reveals compute-bound hotspots that can be isolated behind an FFI boundary, provided LLVM-based toolchains are available for cross-language LTO.
+Potential targets include graphics engines, media codecs, cryptographic libraries, and scientific computing kernels.
+Selective migration is most effective when a small number of compute-bound operations consume disproportionate CPU time; it is inappropriate for predominantly memory-bound codebases, heavy template metaprogramming, or non-LLVM compilers (MSVC, GCC).
+Our empirical results are on a single codebase (Flutter Engine) with CPU-bound rasterization hotspots; \textbf{validating on additional codebases is the most important future direction.}
 
 \paragraph{LLVM version challenge.}
-Cross-language LTO requires matching LLVM major versions between the Rust and C++ compilers.
-This is a practical barrier: the Rust compiler updates its LLVM version aggressively, while platform SDKs may ship older LLVM versions.
-We addressed this by pinning specific Rust nightly versions, but a more sustainable solution would be LLVM bitcode backward compatibility guarantees.
+Cross-language LTO requires matching LLVM major versions between Rust and C++ compilers.
+The Rust compiler updates LLVM aggressively while platform SDKs ship older versions; we addressed this by pinning Rust nightly versions, but LLVM bitcode backward compatibility guarantees would be a more sustainable solution.
 
-\paragraph{Full migration vs.\ partial migration.}
-Our case study provides concrete evidence for the partial migration strategy.
-Full C++-to-Rust rewrites are impractical for million-LOC codebases: the Firefox/Servo experience demonstrated that even a well-funded team required years to rewrite a single component (the CSS engine), and the resulting Rust code was not always faster than the original C++.
-For the Flutter Engine, a full rewrite of $\sim$1M~LOC would require years of engineering effort, introduce regression risk across the entire rendering pipeline, and would actually \emph{degrade} performance for memory-bound operations as our rectangle union results show.
-
-By contrast, our selective approach migrated $\sim$1\% of the codebase (17 modules, $\sim$11K LOC) in approximately 6~weeks with $\sim$120 person-hours of effort, achieving 12--27\% app-level improvement with zero regressions on non-migrated code paths.
-The migrated code also gains Rust's compile-time memory safety guarantees, eliminating vulnerability classes (use-after-free, buffer overflow) for the 107 functions in the critical rendering path.
-This suggests a practical adoption model for C++ product teams: rather than facing the binary choice between ``full rewrite'' (years, high risk) and ``no migration'' (no safety gains), teams can pursue \emph{incremental, performance-positive migration} that simultaneously improves both performance and safety of the most critical code paths.
-The key enabler is the profiling-guided selection and feasibility assessment: without them, teams risk migrating memory-bound code that regresses, undermining confidence in the Rust migration effort.
+\paragraph{Full vs.\ partial migration.}
+Full C++-to-Rust rewrites are impractical for million-LOC codebases: Firefox/Servo required years for a single component.
+Our selective approach migrated $\sim$1\% of the codebase in 6~weeks with $\sim$120 person-hours, achieving 12--27\% improvement with zero regressions.
+This suggests a practical adoption model: \emph{incremental, performance-positive migration} that simultaneously improves performance and safety of critical code paths, enabled by profiling-guided selection.
 
 \paragraph{The ``FFI paradox.''}
-Microbenchmarks of individual FFI-wrapped Rust functions can show \emph{slowdowns} (e.g., 18$\times$ slower due to 14\,ns FFI overhead on a 0.77\,ns operation), while the app-level result shows a 26.6\% \emph{speedup}.
-This paradox arises because cross-language LTO optimizes the \emph{entire engine binary}: code layout improvements, cross-boundary register allocation, and dead code elimination produce compound effects invisible to isolated microbenchmarks, highlighting the importance of app-level validation.
+Individual FFI-wrapped Rust functions can show \emph{slowdowns} (18$\times$ from 14\,ns FFI overhead on 0.77\,ns operations), yet the app-level result shows 15.5\% average rasterizer \emph{speedup}.
+Cross-language LTO produces compound effects (code layout, register allocation, dead code elimination) invisible to isolated microbenchmarks, highlighting the importance of app-level validation.
 
 
 %% ============================================================
@@ -941,28 +918,21 @@ This paradox arises because cross-language LTO optimizes the \emph{entire engine
 %% ============================================================
 
 \paragraph{Internal validity.}
-Our x86\_64 benchmarks run on a virtual display (Xvfb) rather than physical hardware, which may not capture GPU-related performance effects.
-However, the rasterizer operates on CPU, and our measurements focus on CPU frame times.
-We report means over 3 runs; variance is low ($<$2\%) for the \texttt{complex\_layout} benchmark.
-The aarch64 evaluation is limited to cross-compilation validation without on-device performance numbers.
+Our x86\_64 benchmarks use a virtual display (Xvfb); however, the rasterizer operates on CPU and we focus on CPU frame times.
+We report means over 3 runs with low variance ($<$2\%).
+The aarch64 evaluation is limited to cross-compilation validation.
 
 \paragraph{External validity.}
-We evaluate on a single C++ project (Flutter Engine) with a single benchmark application (\texttt{complex\_layout}).
-The Flutter Engine's rendering pipeline has a specific performance profile (e.g., CPU-bound rasterization with well-isolated hotspots) that is particularly amenable to selective migration.
-Results may not generalize to C++ codebases with different characteristics: memory-bound workloads, I/O-bound servers, heavily templated code with complex compile-time abstractions, or codebases where hotspots are diffused across many small functions rather than concentrated.
-The methodology itself is framework-agnostic: profile, assess, generate, benchmark, deploy; but the magnitude and even direction of performance impact will vary across codebases.
-Replication on diverse C++ projects (e.g., Qt, Chromium, media codecs) is needed to establish the generality of our findings.
+We evaluate on a single C++ project (Flutter Engine) with one benchmark (\texttt{complex\_layout}).
+The CPU-bound rasterization profile is particularly amenable to selective migration; results may not generalize to memory-bound, I/O-bound, or heavily templated codebases.
+Replication on diverse projects (Qt, Chromium, media codecs) is needed.
 
 \paragraph{Construct validity.}
-App-level improvements may include confounding factors such as garbage collection timing, OS scheduling variability, and cache warm-up effects.
-We mitigate this by: (1)~running multiple iterations with warm-up frames discarded, (2)~validating with microbenchmarks that isolate individual operations, and (3)~comparing P90/P99 latencies alongside means to characterize distribution effects.
-The cross-platform cross-compilation provides additional construct validity by demonstrating that the methodology applies across architectures.
+We mitigate confounding factors (GC timing, OS scheduling, cache warm-up) by running multiple iterations with warm-up discarded, validating with isolated microbenchmarks, and reporting P90/P99 latencies alongside means.
 
 \paragraph{Methodology validity.}
-The AI-assisted workflow introduces a potential confound: improvements attributed to ``AI assistance'' may simply reflect additional developer effort that would have occurred anyway.
-We do not claim that AI is \emph{necessary} for the methodology---a skilled systems programmer could follow the same steps of the methodology manually.
-Rather, we report that AI accelerated the iterative cycle, particularly for hypothesis generation (e.g., the \texttt{\#[inline(always)]} discovery) and C++-to-Rust translation of complex idioms.
-The methodology's value is in the \emph{profiling-guided selection framework}, which is independent of whether AI or manual effort drives the implementation.
+We do not claim AI is \emph{necessary}---the methodology's value is in the profiling-guided selection framework, independent of whether AI or manual effort drives implementation.
+The AI accelerated the iterative cycle but a skilled programmer could follow the same steps manually.
 
 
 %% ============================================================
@@ -981,34 +951,18 @@ Our work differs from all of these in three fundamental ways: (1)~we target C++ 
 
 \subsection{Cross-Language Interoperability}
 
-The CXX crate~\cite{tolnay2024cxx} provides type-safe C++/Rust interop for a carefully curated subset of types, avoiding the \texttt{unsafe} boilerplate of raw FFI while maintaining zero overhead for supported types.
-Unlike raw \texttt{extern~"C"} declarations, CXX validates type safety at compile time across the language boundary.
-Bindgen~\cite{bindgen2024} automatically generates Rust FFI bindings from C/C++ headers, handling struct layouts, enums, and function signatures, but it produces raw \texttt{unsafe} bindings without type-safety guarantees.
-ThinLTO~\cite{johnson2017thinlto} enables scalable link-time optimization across compilation units by using function summaries rather than full IR analysis; we extend this cross-\emph{language} optimization by ensuring Rust and C++ emit compatible LLVM bitcode.
-Mergendahl \etal~\cite{mergendahl2022ffi} study security implications of cross-language boundaries, demonstrating that type confusion and memory corruption can occur at FFI boundaries even when both languages are individually memory-safe.
-Li \etal~\cite{li2021understanding} analyze Rust's safety in real-world software, finding that \texttt{unsafe} code at FFI boundaries is a significant source of vulnerabilities.
-
-Most recently, Cai \etal~\cite{cai2026fortifying} present a systematic study of 320 bugs in the three dominant interop tools---Bindgen, Cbindgen, and CXX---finding that the primary obstacle is not tool crashes or performance issues but the \emph{inability to generate correct and functional code}.
-Their categorization of bugs by cause, symptom, and affected compilation stage reveals that even mature tools like CXX, which we rely on for our FFI bridge, produce incorrect bindings for certain C++ patterns.
-This finding is directly relevant to our work: while we use CXX for zero-copy type-safe FFI (Section~\ref{sec:lto}), the correctness challenges identified by Cai~\etal suggest that alternative or improved interop frameworks may be needed as the migrated surface area grows.
-Whether such frameworks can also improve \emph{performance}, e.g., by enabling richer type mappings that reduce marshalling overhead or by supporting more aggressive cross-language optimization, remains an open question that we leave to future work.
-
-Our contribution to this area is the empirical demonstration that cross-language LTO eliminates FFI overhead in practice, producing compound optimization effects (code layout, register allocation, constant propagation, dead code elimination) that exceed the sum of individual function speedups, which has not been previously reported in the literature.
+The CXX crate~\cite{tolnay2024cxx} provides type-safe C++/Rust interop with zero overhead for supported types.
+Bindgen~\cite{bindgen2024} generates Rust FFI bindings from C/C++ headers but produces raw \texttt{unsafe} bindings.
+ThinLTO~\cite{johnson2017thinlto} enables scalable link-time optimization across compilation units; we extend this cross-\emph{language} by ensuring Rust and C++ emit compatible LLVM bitcode.
+Mergendahl \etal~\cite{mergendahl2022ffi} and Li \etal~\cite{li2021understanding} study security implications of cross-language boundaries, finding that \texttt{unsafe} FFI code is a significant vulnerability source.
+Cai \etal~\cite{cai2026fortifying} systematically study 320 bugs in Bindgen, Cbindgen, and CXX, finding that the primary obstacle is generating \emph{correct} bindings---relevant to our CXX-based FFI bridge as the migrated surface grows.
+Our contribution is the empirical demonstration that cross-language LTO eliminates FFI overhead in practice, producing compound optimization effects that exceed the sum of individual function speedups.
 
 \subsection{Program Synthesis and Transformation}
 
-Gulwani \etal~\cite{gulwani2017synthesis} provide a comprehensive survey of program synthesis techniques, which have been applied to code translation between languages.
-However, synthesis approaches face fundamental scalability limitations when applied to real-world C++ codebases: template metaprogramming generates code at compile time that is not visible to source-level analysis, virtual inheritance creates complex vtable layouts, and platform-specific code (\texttt{\#ifdef} guards) introduces conditional compilation paths that multiply the search space.
-For a $\sim$1M~LOC codebase like the Flutter Engine, synthesis-based translation is currently intractable.
-
-Recent work by Xiong and collaborators has demonstrated that program synthesis can achieve significant \emph{performance} gains through algorithmic transformation.
-SuFu~\cite{ji2024superfusion} uses inductive synthesis to eliminate intermediate data structures in functional programs (superfusion), solving 264 out of 290 fusion tasks, at least half of which are beyond the reach of rewriting-based deforestation techniques, and producing programs with asymptotically improved time complexity by removing intermediate allocations and traversals.
-AutoLifter~\cite{ji2024autolifter} synthesizes efficient divide-and-conquer algorithms from na\"ive specifications, solving 82 out of 96 tasks across six algorithmic paradigms (divide-and-conquer, single-pass, segment trees, and three greedy paradigms) in an average of 20 seconds.
-Sun \etal~\cite{sun2023memoization} synthesize efficient memoization algorithms from declarative specifications, automatically discovering dynamic programming solutions.
-These results demonstrate that synthesis-driven program transformation can yield substantial performance improvements---a goal shared with our work.
-
-Our approach differs in targeting a complementary problem: rather than synthesizing algorithmically optimal implementations from specifications within a single language, we migrate \emph{existing} C++ implementations to Rust, guided by profiling data to identify where the language change itself (combined with Rust's optimizer, auto-vectorization, and cross-language LTO) yields performance gains.
-The synthesis approaches above require formal specifications and operate on functional programs; our approach operates on imperative C++ code at production scale, using AI-assisted translation rather than formal synthesis.
+Gulwani \etal~\cite{gulwani2017synthesis} survey program synthesis techniques applied to code translation, but synthesis faces scalability limitations on real-world C++ (template metaprogramming, virtual inheritance, \texttt{\#ifdef} guards).
+Recent synthesis work achieves performance gains through algorithmic transformation: SuFu~\cite{ji2024superfusion} eliminates intermediate data structures via superfusion (264/290 tasks), AutoLifter~\cite{ji2024autolifter} synthesizes divide-and-conquer algorithms (82/96 tasks), and Sun \etal~\cite{sun2023memoization} synthesize memoization algorithms.
+Our approach is complementary: rather than synthesizing optimal implementations from specifications, we migrate \emph{existing} C++ to Rust guided by profiling, using AI-assisted translation at production scale.
 
 \subsection{Performance-Guided Software Migration}
 
@@ -1019,13 +973,25 @@ Software debloating~\cite{alhanahnah2024sok} shares our goal of removing unneces
 
 \subsection{AI-Assisted Software Engineering}
 
-Large language models have been applied to code generation~\cite{chen2021codex}, automated bug fixing and issue resolution~\cite{jimenez2024swebench}, and interactive pair programming~\cite{ross2023programmer}.
-Fan \etal~\cite{fan2023large} provide a comprehensive survey of LLM applications across the software engineering lifecycle, identifying code generation, testing, and maintenance as primary application areas.
-Our work is distinguished from general AI-assisted coding in two ways.
-First, the AI operates within a \emph{structured systems engineering methodology}: it does not generate code freely but rather accelerates specific steps (profiling interpretation, candidate implementation, benchmark construction) within the pipeline.
-Second, the AI handles \emph{cross-language translation} involving C++ features (templates, virtual dispatch, RTTI) that require domain knowledge beyond pattern matching; the AI must understand both C++ semantics and idiomatic Rust equivalents.
-The \texttt{\#[inline(always)]} discovery (Section~\ref{sec:microbench}) illustrates the AI's primary value: rapidly testing optimization hypotheses (function call overhead as root cause of 2.3$\times$ regression) that a human engineer might not explore due to time constraints.
-The explicit SIMD failure (2.2$\times$ slower) equally illustrates the necessity of the iteration loop to validate and improve the AI's suggestions.
+LLMs have been applied to code generation~\cite{chen2021codex}, bug fixing~\cite{jimenez2024swebench}, and pair programming~\cite{ross2023programmer}; Fan \etal~\cite{fan2023large} survey the landscape.
+Song \etal~\cite{song2025survey} provide a comprehensive survey of LLMs for code optimization specifically, covering 104 studies and identifying key challenges including one-step optimization limitations and correctness--efficiency trade-offs.
+
+A growing body of work applies LLMs directly to \emph{performance improvement} of existing code.
+PIE~\cite{shypula2024pie} learns performance-improving code edits from 77K competitive C++ programming pairs, achieving 6.86$\times$ average speedup on 87.6\% of test cases.
+EffiLearner~\cite{huang2024effilearner} uses execution overhead profiles to self-optimize LLM-generated code, reducing execution time by 87\% and memory usage by 91\%.
+POLO~\cite{bai2025polo} extends optimization to the project level, considering cross-file dependencies rather than isolated functions.
+These approaches target single-language optimization within the same codebase; our work differs by using LLMs for \emph{cross-language migration} that simultaneously changes the implementation language and improves performance.
+
+At the compiler level, Meta's LLM Compiler~\cite{cummins2024llmcompiler} trains a 7B-parameter model on LLVM IR to predict optimal compiler pass sequences, achieving 3\% instruction count reduction.
+SuperCoder~\cite{wei2025supercoder} applies LLMs as assembly superoptimizers, achieving 1.46$\times$ speedup over \texttt{gcc -O3} with 95\% correctness.
+VecTrans~\cite{zheng2025vectrans} uses LLMs to restructure source code to enable compiler auto-vectorization that would otherwise be missed---directly relevant to our finding that auto-vectorization outperformed hand-written SIMD (Section~\ref{sec:microbench}).
+For parallel programs, Ye \etal~\cite{wei2025llmparallel} use an agentic LLM workflow to optimize mapper code, achieving 1.34$\times$ speedup across nine benchmarks.
+
+Our work is distinguished from all of the above in three ways.
+First, we target \emph{cross-language migration} (C++$\to$Rust) rather than within-language optimization---the performance gains come from the language change itself (Rust's optimizer, auto-vectorization, ownership-based allocation) combined with cross-language LTO, not from algorithmic restructuring.
+Second, the AI operates within a \emph{structured five-step methodology} with explicit go/no-go criteria at each stage, rather than free-form code transformation.
+Third, we validate on a production system (Flutter Engine, $\sim$1M~LOC) with app-level measurements, whereas most prior work evaluates on isolated competitive programming benchmarks or synthetic tasks.
+The \texttt{\#[inline(always)]} discovery and explicit SIMD failure illustrate both the AI's value (rapid hypothesis testing) and the necessity of the validate-iterate loop.
 
 
 %% ============================================================
@@ -1047,7 +1013,7 @@ Applied to the Flutter Engine, our study achieves:
 We plan to: (1)~\textbf{evaluate the methodology on additional C++ codebases} beyond Flutter, such as Qt, Chromium's Skia rendering engine, media codecs (FFmpeg, libvpx), and game engines, to assess generalizability across different hotspot profiles and code architectures, (2)~develop automated migration candidate selection based on profiling data and cache analysis, and (3)~explore whether improving interop frameworks, such as Bindgen and CXX, can also yield performance benefits through richer cross-language type mappings and reduced marshalling overhead.
 
 \paragraph{Data availability.}
-Source code, benchmark infrastructure, and raw experimental data are available at \url{https://github.com/yijunyu/flutter2rust}.
+Source code, benchmark infrastructure, and raw experimental data are available at \url{https://doi.org/10.5281/zenodo.19062455}.
 
 %% ============================================================
 %% References
@@ -1058,3 +1024,4 @@ Source code, benchmark infrastructure, and raw experimental data are available a
 \bibliography{references}
 
 \end{document}
+
